@@ -78,6 +78,19 @@ try {
             $pdo->exec("DELETE FROM `login_attempts`");
             $status['message'] = 'Login attempt limits reset successfully! You can sign in immediately.';
         }
+    } elseif ($action === 'reset_admin') {
+        if ($status['db_exists']) {
+            $pdo = getDbConnection(true);
+            $hash = password_hash('123456789', PASSWORD_BCRYPT, ['cost' => 10]);
+            $stmt = $pdo->prepare("UPDATE `users` SET `username` = 'ibraheem01', `password` = ?, `role` = 'admin', `status` = 'active' WHERE `id` = 1 OR LOWER(`username`) = 'ibraheem01'");
+            $stmt->execute([$hash]);
+            if ($stmt->rowCount() === 0) {
+                $ins = $pdo->prepare("INSERT INTO `users` (`username`, `password`, `full_name`, `email`, `role`, `status`) VALUES ('ibraheem01', ?, 'Ibraheem Al-Dosari', 'ibraheem@franchiseready.sa', 'admin', 'active')");
+                $ins->execute([$hash]);
+            }
+            $pdo->exec("DELETE FROM `login_attempts`");
+            $status['message'] = 'Admin login restored to default (ibraheem01 / 123456789) without deleting any projects or other users!';
+        }
     }
 
 } catch (Exception $e) {
@@ -372,6 +385,12 @@ if ($format === 'json') {
           <a href="../login.html" class="btn btn-secondary">
             <span>🔐 Go to Standalone Login Portal</span>
           </a>
+          <form method="POST" style="margin-top: 6px;">
+            <input type="hidden" name="action" value="reset_admin">
+            <button type="submit" class="btn btn-secondary" style="width:100%; font-size: 0.85rem; color: #3654a4;">
+              <span>🔑 Reset Admin Login to Default (ibraheem01 / 123456789)</span>
+            </button>
+          </form>
           <form method="POST" style="margin-top: 6px;">
             <input type="hidden" name="action" value="clear_lockout">
             <button type="submit" class="btn btn-secondary" style="width:100%; font-size: 0.85rem; color: #10b981;">

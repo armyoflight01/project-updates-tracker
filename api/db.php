@@ -10,16 +10,8 @@
  *   Database: franchise_ready_tracker
  */
 
-// Prevent direct script execution from command line if not CLI
-if (defined('STDIN') && !isset($_SERVER['HTTP_HOST'])) {
-    // CLI mode permitted
-}
-
-define('DB_HOST', getenv('DB_HOST') ?: '127.0.0.1');
-define('DB_PORT', getenv('DB_PORT') ?: '3306');
-define('DB_NAME', getenv('DB_NAME') ?: 'franchise_ready_tracker');
-define('DB_USER', getenv('DB_USER') ?: 'root');
-define('DB_PASS', getenv('DB_PASS') !== false ? getenv('DB_PASS') : '');
+// Load central configuration (.env via config.php)
+require_once dirname(__DIR__) . '/config.php';
 
 /**
  * Get PDO Database Connection

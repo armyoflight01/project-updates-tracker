@@ -26,6 +26,7 @@ const TrackerAPI = (function () {
 
     const config = {
       ...options,
+      cache: 'no-store',
       credentials: 'same-origin',
       headers: {
         ...defaultHeaders,
@@ -138,10 +139,11 @@ const TrackerAPI = (function () {
       });
     },
 
-    async deleteProject(id) {
+    async deleteProject(idOrPayload) {
+      const body = typeof idOrPayload === 'object' ? idOrPayload : { id: idOrPayload };
       return request('projects.php?action=delete', {
         method: 'POST',
-        body: { id }
+        body
       });
     },
 

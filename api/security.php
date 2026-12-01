@@ -18,6 +18,8 @@ require_once __DIR__ . '/db.php';
 function sendSecurityHeaders() {
     if (!headers_sent()) {
         header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('Pragma: no-cache');
         header('X-Content-Type-Options: nosniff');
         header('X-Frame-Options: SAMEORIGIN');
         header('X-XSS-Protection: 1; mode=block');

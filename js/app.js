@@ -565,12 +565,31 @@
     applyTranslations();
     render();
     syncWithBackend();
+    startAutoSync();
+  }
+
+  function formatRelativeTime(timestamp, lang) {
+    if (!timestamp) return lang === 'ar' ? 'مؤخراً' : 'Recent';
+    const parsed = new Date(String(timestamp).replace(' ', 'T'));
+    if (isNaN(parsed.getTime())) return String(timestamp).substring(0, 16);
+
+    const diffSec = Math.floor((Date.now() - parsed.getTime()) / 1000);
+    if (diffSec < 60) return lang === 'ar' ? 'الآن' : 'Just now';
+    if (diffSec < 3600) {
+      const mins = Math.floor(diffSec / 60);
+      return lang === 'ar' ? `منذ ${mins} دقيقة` : `${mins}m ago`;
+    }
+    if (diffSec < 86400) {
+      const hrs = Math.floor(diffSec / 3600);
+      return lang === 'ar' ? `منذ ${hrs} ساعة` : `${hrs}h ago`;
+    }
+    return String(timestamp).substring(0, 16);
   }
 
   function mapDbProjectToModel(row) {
     return {
       id: row.project_code || ('PRJ-' + row.id),
-      dbId: row.id,
+      dbId: parseInt(row.id, 10) || 0,
       code: row.project_code,
       name_en: row.project_name,
       name_ar: row.project_name,
@@ -582,35 +601,60 @@
       dueDate: row.due_date,
       latestUpdates_en: row.latest_updates,
       latestUpdates_ar: row.latest_updates,
-      updatedAt_en: row.updated_at ? row.updated_at.substring(0, 10) : 'Recent',
-      updatedAt_ar: row.updated_at ? row.updated_at.substring(0, 10) : 'مؤخراً',
+      updatedAt_en: formatRelativeTime(row.updated_at, 'en'),
+      updatedAt_ar: formatRelativeTime(row.updated_at, 'ar'),
       lastModified: row.updated_at || new Date().toISOString()
     };
   }
 
-  async function syncWithBackend() {
+  function isAnyModalOpen() {
+    return !!document.querySelector('.modal-backdrop.show');
+  }
+
+  function startAutoSync() {
+    if (typeof TrackerAPI === 'undefined' || !TrackerAPI.isHttpServer) return;
+
+    // Re-sync whenever user returns to this browser tab
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !isAnyModalOpen()) {
+        syncWithBackend(true);
+      }
+    });
+
+    // Periodic background sync every 20 seconds so multi-user edits appear automatically
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && !isAnyModalOpen()) {
+        syncWithBackend(true);
+      }
+    }, 20000);
+  }
+
+  async function syncWithBackend(silent = false) {
     if (typeof TrackerAPI === 'undefined' || !TrackerAPI.isHttpServer) {
       updateDbStatusUI(false, 'LocalStorage Mode');
-      return;
+      return false;
     }
 
+    let dbOnline = false;
+
     try {
-      // 1. Verify session with PHP backend
-      const authRes = await TrackerAPI.checkSession();
-      if (authRes.ok && authRes.success && authRes.data) {
-        currentUser = authRes.data;
-        saveSession();
-        updateUserUI();
+      // 1. Verify session with PHP backend (skip overwriting if silent background poll)
+      if (!silent) {
+        const authRes = await TrackerAPI.checkSession();
+        if (authRes.ok && authRes.success && authRes.data) {
+          currentUser = authRes.data;
+          saveSession();
+          updateUserUI();
+        }
       }
 
-      // 2. Fetch live projects from MySQL
+      // 2. Fetch live projects from MySQL (authoritative source of truth for all users)
       const projRes = await TrackerAPI.getProjects();
       if (projRes.ok && projRes.success && projRes.data && Array.isArray(projRes.data.projects)) {
-        if (projRes.data.projects.length > 0) {
-          projects = projRes.data.projects.map(mapDbProjectToModel);
-          saveProjects();
-          render();
-        }
+        projects = projRes.data.projects.map(mapDbProjectToModel);
+        saveProjects();
+        render();
+        dbOnline = true;
         updateDbStatusUI(true, 'MySQL Connected');
       } else {
         updateDbStatusUI(false, 'MySQL Pending');
@@ -618,10 +662,20 @@
 
       // 3. Fetch departments from MySQL
       const deptRes = await TrackerAPI.getDepartments();
-      if (deptRes.ok && deptRes.success && Array.isArray(deptRes.data) && deptRes.data.length > 0) {
-        departmentsList = deptRes.data.map(d => d.name);
-        saveDepartments();
-        populateDepartmentDropdown();
+      if (deptRes.ok && deptRes.success && Array.isArray(deptRes.data)) {
+        const mergedDepts = deptRes.data.map(d => d.name).filter(Boolean);
+        // Also ensure any department currently used on a project is present
+        projects.forEach(p => {
+          if (p.department && !mergedDepts.some(d => d.toLowerCase() === p.department.toLowerCase())) {
+            mergedDepts.push(p.department);
+          }
+        });
+        if (mergedDepts.length > 0) {
+          departmentsList = mergedDepts;
+          saveDepartments();
+          const currentSelected = el.clientDepartmentSelect ? el.clientDepartmentSelect.value : null;
+          updateDepartmentsDropdown(currentSelected || null);
+        }
       }
 
       // 4. Fetch users from MySQL if Admin
@@ -632,7 +686,9 @@
             id: u.id,
             username: u.username,
             fullName: u.full_name,
+            email: u.email || '',
             role: u.role,
+            status: u.status || 'active',
             createdAt: u.created_at
           }));
           saveUsers();
@@ -641,9 +697,12 @@
           }
         }
       }
+
+      return dbOnline;
     } catch (err) {
       console.warn('Backend sync fallback to LocalStorage:', err);
       updateDbStatusUI(false, 'Offline Mode');
+      return false;
     }
   }
 
@@ -977,7 +1036,10 @@
 
     // Logout
     if (el.btnLogout) {
-      el.btnLogout.addEventListener('click', () => {
+      el.btnLogout.addEventListener('click', async () => {
+        if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
+          try { await TrackerAPI.logout(); } catch (e) {}
+        }
         currentUser = null;
         saveSession();
         updateUserUI();
@@ -985,7 +1047,7 @@
         showToast(currentLang === 'ar' ? 'تم تسجيل الخروج بنجاح... جاري التحويل' : 'Signed out successfully... Redirecting to login', 'info');
         setTimeout(() => {
           window.location.href = 'login.html';
-        }, 500);
+        }, 400);
       });
     }
 
@@ -1238,11 +1300,45 @@
   /**
    * Handle Dynamic Addition of Client / Department
    */
-  function handleAddNewDepartment() {
+  async function handleAddNewDepartment() {
     const val = el.newDeptInput.value.trim();
     if (!val) return;
 
-    // Check duplicate
+    // If PHP / MySQL backend is active, persist to MySQL first
+    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
+      try {
+        const res = await TrackerAPI.addDepartment(val);
+        if (res.success) {
+          if (!departmentsList.some(d => d.toLowerCase() === val.toLowerCase())) {
+            departmentsList.push(val);
+            saveDepartments();
+          }
+          updateDepartmentsDropdown(val);
+          el.newDeptInput.value = '';
+          el.inlineAddDeptBox.style.display = 'none';
+          showToast(`${i18n[currentLang].toastDeptAdded}: ${val}`, 'success');
+          return;
+        } else if (res.status === 409) {
+          // Already exists in DB — ensure it's in the dropdown and select it
+          if (!departmentsList.some(d => d.toLowerCase() === val.toLowerCase())) {
+            departmentsList.push(val);
+            saveDepartments();
+          }
+          updateDepartmentsDropdown(val);
+          el.newDeptInput.value = '';
+          el.inlineAddDeptBox.style.display = 'none';
+          showToast(i18n[currentLang].toastDeptExists, 'info');
+          return;
+        } else if (!res.networkError) {
+          showToast(res.message || 'Failed to save department', 'error');
+          return;
+        }
+      } catch (e) {
+        console.warn('API addDept fallback to local:', e);
+      }
+    }
+
+    // LocalStorage fallback (offline mode)
     const exists = departmentsList.some(d => d.toLowerCase() === val.toLowerCase());
     if (exists) {
       showToast(i18n[currentLang].toastDeptExists, 'error');
@@ -1257,10 +1353,6 @@
     el.newDeptInput.value = '';
     el.inlineAddDeptBox.style.display = 'none';
     showToast(`${i18n[currentLang].toastDeptAdded}: ${val}`, 'success');
-
-    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
-      TrackerAPI.addDepartment(val).catch(e => console.warn('API addDept err:', e));
-    }
   }
 
   /**
@@ -2122,7 +2214,7 @@
   /**
    * Validation & Form Submit Handling
    */
-  function handleProjectFormSubmit(e) {
+  async function handleProjectFormSubmit(e) {
     e.preventDefault();
     clearErrors();
     const t = i18n[currentLang];
@@ -2166,41 +2258,88 @@
     if (hasError) return;
 
     const editId = el.editProjectId.value;
+    const existing = editId ? projects.find(p => p.id === editId) : null;
 
+    // Persist directly to PHP / MySQL backend first when online
+    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
+      const apiData = {
+        project_code: code,
+        project_name: name,
+        client_department: department,
+        project_manager: manager,
+        status: status,
+        progress: progress,
+        due_date: dueDate,
+        latest_updates: updates
+      };
+
+      const submitBtn = el.projectForm ? el.projectForm.querySelector('button[type="submit"]') : null;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.style.opacity = '0.7';
+      }
+
+      try {
+        let res;
+        if (editId) {
+          apiData.id = existing && existing.dbId ? existing.dbId : 0;
+          apiData.original_code = existing ? existing.code : editId;
+          res = await TrackerAPI.updateProject(apiData);
+        } else {
+          res = await TrackerAPI.createProject(apiData);
+        }
+
+        if (res && res.success) {
+          closeProjectModal();
+          await syncWithBackend(true);
+          showToast(`${editId ? t.toastProjectUpdated : t.toastProjectAdded} (${code})`, 'success');
+          return;
+        } else if (res && !res.networkError) {
+          const msg = res.message || 'Failed to save project to database';
+          if (msg.toLowerCase().includes('code')) {
+            showFieldError('errProjectCode', msg);
+          } else {
+            showToast(msg, 'error');
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('API save project fallback to local:', err);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.style.opacity = '1';
+        }
+      }
+    }
+
+    // Fallback: LocalStorage persistence (Offline / file:// mode)
     if (editId) {
-      // Update existing
       const idx = projects.findIndex(p => p.id === editId);
       if (idx !== -1) {
-        const existing = projects[idx];
         const updatePayload = {
-          ...existing,
+          ...projects[idx],
+          id: code,
           code,
+          name_en: name,
+          name_ar: name,
           department,
+          manager_en: manager,
+          manager_ar: manager,
           status,
           dueDate,
           progress,
+          latestUpdates_en: updates,
+          latestUpdates_ar: updates,
+          updatedAt_en: 'Just now',
+          updatedAt_ar: 'الآن',
           lastModified: new Date().toISOString()
         };
-
-        if (currentLang === 'ar') {
-          updatePayload.name_ar = name;
-          updatePayload.manager_ar = manager;
-          updatePayload.latestUpdates_ar = updates;
-          updatePayload.updatedAt_ar = 'الآن';
-          if (!updatePayload.name_en) updatePayload.name_en = name;
-        } else {
-          updatePayload.name_en = name;
-          updatePayload.manager_en = manager;
-          updatePayload.latestUpdates_en = updates;
-          updatePayload.updatedAt_en = 'Just now';
-          if (!updatePayload.name_ar) updatePayload.name_ar = name;
-        }
 
         projects[idx] = updatePayload;
         showToast(`${t.toastProjectUpdated} (${code})`, 'success');
       }
     } else {
-      // Create new
       const newProject = {
         id: code,
         code,
@@ -2225,34 +2364,6 @@
     saveProjects();
     closeProjectModal();
     render();
-
-    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
-      const apiData = {
-        project_code: code,
-        project_name: name,
-        client_department: department,
-        project_manager: manager,
-        status: status,
-        progress: progress,
-        due_date: dueDate,
-        latest_updates: updates
-      };
-      if (editId) {
-        const existing = projects.find(p => p.id === editId);
-        if (existing && existing.dbId) apiData.id = existing.dbId;
-        TrackerAPI.updateProject(apiData).catch(e => console.warn('API update err:', e));
-      } else {
-        TrackerAPI.createProject(apiData).then(res => {
-          if (res && res.data && res.data.id) {
-            const found = projects.find(p => p.code === code);
-            if (found) {
-              found.dbId = res.data.id;
-              saveProjects();
-            }
-          }
-        }).catch(e => console.warn('API create err:', e));
-      }
-    }
   }
 
   function showFieldError(elementId, message) {
@@ -2291,34 +2402,49 @@
     el.inlineEditModal.classList.remove('show');
   }
 
-  function handleInlineFormSubmit(e) {
+  async function handleInlineFormSubmit(e) {
     e.preventDefault();
     const id = el.inlineProjectId.value;
     const text = el.inlineUpdateText.value.trim();
     if (!text) return;
 
     const project = projects.find(p => p.id === id);
-    if (project) {
-      if (currentLang === 'ar') {
-        project.latestUpdates_ar = text;
-        project.updatedAt_ar = 'الآن';
-      } else {
-        project.latestUpdates_en = text;
-        project.updatedAt_en = 'Just now';
-      }
-      project.lastModified = new Date().toISOString();
-      saveProjects();
-      render();
-      showToast(i18n[currentLang].toastUpdateSaved, 'success');
+    if (!project) {
+      closeInlineModal();
+      return;
+    }
 
-      if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
-        TrackerAPI.quickUpdate(project.dbId || project.id, {
+    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
+      try {
+        const res = await TrackerAPI.quickUpdate(project.dbId || 0, {
+          project_code: project.code,
           latest_updates: text,
           status: project.status,
           progress: project.progress
-        }).catch(e => console.warn('API quickUpdate err:', e));
+        });
+        if (res && res.success) {
+          closeInlineModal();
+          await syncWithBackend(true);
+          showToast(i18n[currentLang].toastUpdateSaved, 'success');
+          return;
+        } else if (res && !res.networkError) {
+          showToast(res.message || 'Failed to save update to database', 'error');
+          return;
+        }
+      } catch (err) {
+        console.warn('API quickUpdate fallback to local:', err);
       }
     }
+
+    // Offline fallback
+    project.latestUpdates_en = text;
+    project.latestUpdates_ar = text;
+    project.updatedAt_en = 'Just now';
+    project.updatedAt_ar = 'الآن';
+    project.lastModified = new Date().toISOString();
+    saveProjects();
+    render();
+    showToast(i18n[currentLang].toastUpdateSaved, 'success');
     closeInlineModal();
   }
 
@@ -2340,13 +2466,30 @@
     el.deleteConfirmModal.classList.remove('show');
   }
 
-  function confirmDeleteProject() {
+  async function confirmDeleteProject() {
     if (!deleteTargetId) return;
     const target = projects.find(p => p.id === deleteTargetId);
     const code = target ? target.code : 'Project';
 
     if (target && typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
-      TrackerAPI.deleteProject(target.dbId || target.id).catch(e => console.warn('API delete err:', e));
+      try {
+        const res = await TrackerAPI.deleteProject({
+          id: target.dbId || 0,
+          project_code: target.code
+        });
+        if (res && res.success) {
+          closeDeleteModal();
+          await syncWithBackend(true);
+          showToast(`${code} ${i18n[currentLang].toastProjectDeleted}`, 'info');
+          return;
+        } else if (res && !res.networkError) {
+          showToast(res.message || 'Failed to delete project from database', 'error');
+          closeDeleteModal();
+          return;
+        }
+      } catch (err) {
+        console.warn('API delete fallback to local:', err);
+      }
     }
 
     projects = projects.filter(p => p.id !== deleteTargetId);

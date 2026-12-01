@@ -2,7 +2,7 @@
 /**
  * Franchise Ready Saudi Arabia (فرنشايز ريدي السعودية)
  * Projects API Endpoint
- * Handles: Listing, Filtering, Search, Creation, Updates, Deletions, and History Tracking
+ * Handles: Listing, Filtering, Search, Creation, Updates, Quick Updates, Deletions, and History Tracking
  */
 
 require_once __DIR__ . '/security.php';
@@ -17,6 +17,50 @@ $action = $_GET['action'] ?? '';
 if ($method === 'OPTIONS') {
     http_response_code(200);
     exit;
+}
+
+/**
+ * Helper: Ensure a department exists in the `departments` table
+ */
+function ensureDepartmentExists(PDO $pdo, $departmentName) {
+    $dept = trim((string)$departmentName);
+    if ($dept === '') return;
+
+    $check = $pdo->prepare("SELECT `id` FROM `departments` WHERE LOWER(`name`) = LOWER(?)");
+    $check->execute([$dept]);
+    if (!$check->fetch()) {
+        $ins = $pdo->prepare("INSERT INTO `departments` (`name`) VALUES (?)");
+        $ins->execute([$dept]);
+    }
+}
+
+/**
+ * Helper: Find a project by numeric ID OR project_code
+ */
+function findProjectByIdOrCode(PDO $pdo, $id, $code = '', $originalCode = '') {
+    $numId = is_numeric($id) ? (int)$id : 0;
+    if ($numId > 0) {
+        $stmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
+        $stmt->execute([$numId]);
+        $row = $stmt->fetch();
+        if ($row) return $row;
+    }
+
+    // Check original_code first, then code, then raw $id string (e.g. "PRJ-101")
+    $candidates = array_filter([
+        trim((string)$originalCode),
+        trim((string)$code),
+        (!is_numeric($id) ? trim((string)$id) : '')
+    ]);
+
+    foreach ($candidates as $cand) {
+        $stmt = $pdo->prepare("SELECT * FROM `projects` WHERE LOWER(`project_code`) = LOWER(?)");
+        $stmt->execute([$cand]);
+        $row = $stmt->fetch();
+        if ($row) return $row;
+    }
+
+    return false;
 }
 
 try {
@@ -60,19 +104,19 @@ try {
             $params[] = $term;
         }
 
-        $sql .= " ORDER BY `id` DESC";
+        $sql .= " ORDER BY `updated_at` DESC, `id` DESC";
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $projects = $stmt->fetchAll();
 
-        // Calculate KPI summaries
+        // Calculate KPI summaries (NOTE: `delayed_count` avoids MySQL reserved word DELAYED)
         $kpiStmt = $pdo->query("
             SELECT 
-                COUNT(*) AS total,
-                SUM(CASE WHEN `status` = 'In Progress' THEN 1 ELSE 0 END) AS in_progress,
-                SUM(CASE WHEN `status` = 'Delayed / Urgent' THEN 1 ELSE 0 END) AS delayed,
-                SUM(CASE WHEN `status` = 'Completed' THEN 1 ELSE 0 END) AS completed
+                COUNT(*) AS `total_count`,
+                COALESCE(SUM(CASE WHEN `status` = 'In Progress' THEN 1 ELSE 0 END), 0) AS `in_progress_count`,
+                COALESCE(SUM(CASE WHEN `status` = 'Delayed / Urgent' THEN 1 ELSE 0 END), 0) AS `delayed_count`,
+                COALESCE(SUM(CASE WHEN `status` = 'Completed' THEN 1 ELSE 0 END), 0) AS `completed_count`
             FROM `projects`
         ");
         $kpi = $kpiStmt->fetch();
@@ -80,10 +124,10 @@ try {
         jsonResponse(true, 'Projects retrieved successfully', [
             'projects' => $projects,
             'kpis' => [
-                'total'      => (int)$kpi['total'],
-                'inProgress' => (int)$kpi['in_progress'],
-                'delayed'    => (int)$kpi['delayed'],
-                'completed'  => (int)$kpi['completed']
+                'total'      => (int)($kpi['total_count'] ?? 0),
+                'inProgress' => (int)($kpi['in_progress_count'] ?? 0),
+                'delayed'    => (int)($kpi['delayed_count'] ?? 0),
+                'completed'  => (int)($kpi['completed_count'] ?? 0)
             ]
         ]);
     }
@@ -94,15 +138,15 @@ try {
     if ($method === 'POST' && ($action === 'create' || empty($action))) {
         $body = getRequestBody();
 
-        $code        = trim($body['project_code'] ?? $body['projectCode'] ?? '');
-        $name        = trim($body['project_name'] ?? $body['projectName'] ?? '');
-        $department  = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
-        $manager     = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
-        $status      = trim($body['status'] ?? 'In Progress');
-        $progress    = (int)($body['progress'] ?? 0);
-        $dueDate     = trim($body['due_date'] ?? $body['dueDate'] ?? '');
-        $latestUpdate= trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
-        $currentUser = $_SESSION['user_username'] ?? 'ibraheem01';
+        $code         = trim($body['project_code'] ?? $body['projectCode'] ?? '');
+        $name         = trim($body['project_name'] ?? $body['projectName'] ?? '');
+        $department   = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
+        $manager      = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
+        $status       = trim($body['status'] ?? 'In Progress');
+        $progress     = (int)($body['progress'] ?? 0);
+        $dueDate      = trim($body['due_date'] ?? $body['dueDate'] ?? '');
+        $latestUpdate = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
+        $currentUser  = $_SESSION['user_username'] ?? ($body['created_by'] ?? 'ibraheem01');
 
         // Validation
         if (empty($code) || empty($name) || empty($department) || empty($manager) || empty($dueDate) || empty($latestUpdate)) {
@@ -110,18 +154,21 @@ try {
         }
 
         $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed'];
-        if (!in_array($status, $allowedStatuses)) {
+        if (!in_array($status, $allowedStatuses, true)) {
             $status = 'In Progress';
         }
 
         $progress = max(0, min(100, $progress));
 
         // Check unique code
-        $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE `project_code` = ?");
+        $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?)");
         $check->execute([$code]);
         if ($check->fetch()) {
-            jsonResponse(false, "Project code '{$code}' already exists. Please choose a unique code.", null, 400);
+            jsonResponse(false, "Project code '{$code}' already exists in database. Please use a unique project code.", null, 409);
         }
+
+        // Automatically ensure the department is saved in `departments` table too
+        ensureDepartmentExists($pdo, $department);
 
         $stmt = $pdo->prepare("
             INSERT INTO `projects` 
@@ -129,18 +176,26 @@ try {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
         $stmt->execute([$code, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser]);
-        $newId = $pdo->lastInsertId();
+        $newId = (int)$pdo->lastInsertId();
 
-        // Also record in project_updates history
+        // Record in project_updates history
         $histStmt = $pdo->prepare("
             INSERT INTO `project_updates` (`project_id`, `update_text`, `updated_by`, `prev_status`, `new_status`, `prev_progress`, `new_progress`)
             VALUES (?, ?, ?, NULL, ?, 0, ?)
         ");
         $histStmt->execute([$newId, $latestUpdate, $currentUser, $status, $progress]);
 
-        logAudit('PROJECT_CREATED', "Created project #{$code}: {$name}", null, $currentUser);
+        // Fetch full newly created row
+        $fetchStmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
+        $fetchStmt->execute([$newId]);
+        $createdRow = $fetchStmt->fetch();
 
-        jsonResponse(true, 'Project created successfully!', ['id' => (int)$newId], 201);
+        logAudit('PROJECT_CREATED', "Created project #{$code}: {$name} ({$department})", null, $currentUser);
+
+        jsonResponse(true, 'Project saved to database successfully!', [
+            'id'      => $newId,
+            'project' => $createdRow
+        ], 201);
     }
 
     // ----------------------------------------------------
@@ -149,53 +204,59 @@ try {
     if ($method === 'POST' && $action === 'update') {
         $body = getRequestBody();
 
-        $id          = (int)($body['id'] ?? 0);
-        $code        = trim($body['project_code'] ?? $body['projectCode'] ?? '');
-        $name        = trim($body['project_name'] ?? $body['projectName'] ?? '');
-        $department  = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
-        $manager     = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
-        $status      = trim($body['status'] ?? 'In Progress');
-        $progress    = (int)($body['progress'] ?? 0);
-        $dueDate     = trim($body['due_date'] ?? $body['dueDate'] ?? '');
-        $latestUpdate= trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
-        $currentUser = $_SESSION['user_username'] ?? 'ibraheem01';
+        $rawId        = $body['id'] ?? 0;
+        $originalCode = trim($body['original_code'] ?? $body['originalCode'] ?? '');
+        $code         = trim($body['project_code'] ?? $body['projectCode'] ?? '');
+        $name         = trim($body['project_name'] ?? $body['projectName'] ?? '');
+        $department   = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
+        $manager      = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
+        $status       = trim($body['status'] ?? 'In Progress');
+        $progress     = (int)($body['progress'] ?? 0);
+        $dueDate      = trim($body['due_date'] ?? $body['dueDate'] ?? '');
+        $latestUpdate = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
+        $currentUser  = $_SESSION['user_username'] ?? 'ibraheem01';
 
-        if ($id <= 0) {
-            jsonResponse(false, 'Missing project ID.', null, 400);
-        }
-
-        // Fetch current project state
-        $currStmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
-        $currStmt->execute([$id]);
-        $existing = $currStmt->fetch();
+        $existing = findProjectByIdOrCode($pdo, $rawId, $code, $originalCode);
 
         if (!$existing) {
-            jsonResponse(false, 'Project not found.', null, 404);
+            jsonResponse(false, 'Project not found in database.', null, 404);
         }
 
+        $id = (int)$existing['id'];
+
+        if (empty($code)) $code = $existing['project_code'];
+        if (empty($name)) $name = $existing['project_name'];
+        if (empty($department)) $department = $existing['client_department'];
+        if (empty($manager)) $manager = $existing['project_manager'];
+        if (empty($dueDate)) $dueDate = $existing['due_date'];
+        if (empty($latestUpdate)) $latestUpdate = $existing['latest_updates'];
+
         // Check code uniqueness against other projects
-        $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE `project_code` = ? AND `id` != ?");
+        $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?) AND `id` != ?");
         $check->execute([$code, $id]);
         if ($check->fetch()) {
-            jsonResponse(false, "Project code '{$code}' already exists for another project.", null, 400);
+            jsonResponse(false, "Project code '{$code}' already exists for another project.", null, 409);
         }
 
         $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed'];
-        if (!in_array($status, $allowedStatuses)) {
+        if (!in_array($status, $allowedStatuses, true)) {
             $status = $existing['status'];
         }
         $progress = max(0, min(100, $progress));
 
+        // Automatically ensure the department is saved in `departments` table too
+        ensureDepartmentExists($pdo, $department);
+
         $stmt = $pdo->prepare("
             UPDATE `projects` 
             SET `project_code` = ?, `project_name` = ?, `client_department` = ?, `project_manager` = ?, 
-                `status` = ?, `progress` = ?, `due_date` = ?, `latest_updates` = ?
+                `status` = ?, `progress` = ?, `due_date` = ?, `latest_updates` = ?, `updated_at` = NOW()
             WHERE `id` = ?
         ");
         $stmt->execute([$code, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $id]);
 
         // Record update history if changed
-        if ($existing['latest_updates'] !== $latestUpdate || $existing['status'] !== $status || $existing['progress'] != $progress) {
+        if ($existing['latest_updates'] !== $latestUpdate || $existing['status'] !== $status || (int)$existing['progress'] !== $progress) {
             $histStmt = $pdo->prepare("
                 INSERT INTO `project_updates` (`project_id`, `update_text`, `updated_by`, `prev_status`, `new_status`, `prev_progress`, `new_progress`)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -203,9 +264,17 @@ try {
             $histStmt->execute([$id, $latestUpdate, $currentUser, $existing['status'], $status, $existing['progress'], $progress]);
         }
 
+        // Fetch full updated row
+        $fetchStmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
+        $fetchStmt->execute([$id]);
+        $updatedRow = $fetchStmt->fetch();
+
         logAudit('PROJECT_UPDATED', "Updated project #{$code}: {$name}", null, $currentUser);
 
-        jsonResponse(true, 'Project updated successfully!');
+        jsonResponse(true, 'Project updated in database successfully!', [
+            'id'      => $id,
+            'project' => $updatedRow
+        ]);
     }
 
     // ----------------------------------------------------
@@ -213,31 +282,27 @@ try {
     // ----------------------------------------------------
     if ($method === 'POST' && $action === 'quick_update') {
         $body = getRequestBody();
-        $id = (int)($body['id'] ?? 0);
-        $updateText = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
-        $status = isset($body['status']) ? trim($body['status']) : null;
-        $progress = isset($body['progress']) ? (int)$body['progress'] : null;
-        $currentUser = $_SESSION['user_username'] ?? 'ibraheem01';
+        $rawId        = $body['id'] ?? 0;
+        $projectCode  = trim($body['project_code'] ?? $body['projectCode'] ?? '');
+        $updateText   = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
+        $status       = isset($body['status']) ? trim($body['status']) : null;
+        $progress     = isset($body['progress']) ? (int)$body['progress'] : null;
+        $currentUser  = $_SESSION['user_username'] ?? 'ibraheem01';
 
-        if ($id <= 0) {
-            jsonResponse(false, 'Missing project ID.', null, 400);
-        }
-
-        $stmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
-        $stmt->execute([$id]);
-        $existing = $stmt->fetch();
+        $existing = findProjectByIdOrCode($pdo, $rawId, $projectCode);
 
         if (!$existing) {
-            jsonResponse(false, 'Project not found.', null, 404);
+            jsonResponse(false, 'Project not found in database.', null, 404);
         }
 
+        $id = (int)$existing['id'];
         $newText = !empty($updateText) ? $updateText : $existing['latest_updates'];
-        $newStatus = $status ?? $existing['status'];
-        $newProgress = $progress !== null ? max(0, min(100, $progress)) : $existing['progress'];
+        $newStatus = $status ?: $existing['status'];
+        $newProgress = $progress !== null ? max(0, min(100, $progress)) : (int)$existing['progress'];
 
         $upd = $pdo->prepare("
             UPDATE `projects` 
-            SET `latest_updates` = ?, `status` = ?, `progress` = ? 
+            SET `latest_updates` = ?, `status` = ?, `progress` = ?, `updated_at` = NOW()
             WHERE `id` = ?
         ");
         $upd->execute([$newText, $newStatus, $newProgress, $id]);
@@ -249,9 +314,17 @@ try {
         ");
         $histStmt->execute([$id, $newText, $currentUser, $existing['status'], $newStatus, $existing['progress'], $newProgress]);
 
+        // Fetch updated row
+        $fetchStmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
+        $fetchStmt->execute([$id]);
+        $updatedRow = $fetchStmt->fetch();
+
         logAudit('PROJECT_QUICK_UPDATE', "Quick update on project #{$existing['project_code']}", null, $currentUser);
 
-        jsonResponse(true, 'Quick update saved!');
+        jsonResponse(true, 'Quick update saved to database!', [
+            'id'      => $id,
+            'project' => $updatedRow
+        ]);
     }
 
     // ----------------------------------------------------
@@ -259,27 +332,23 @@ try {
     // ----------------------------------------------------
     if ($method === 'POST' && $action === 'delete') {
         $body = getRequestBody();
-        $id = (int)($body['id'] ?? 0);
+        $rawId       = $body['id'] ?? 0;
+        $projectCode = trim($body['project_code'] ?? $body['projectCode'] ?? '');
         $currentUser = $_SESSION['user_username'] ?? 'ibraheem01';
 
-        if ($id <= 0) {
-            jsonResponse(false, 'Missing project ID.', null, 400);
-        }
-
-        $stmt = $pdo->prepare("SELECT `project_code`, `project_name` FROM `projects` WHERE `id` = ?");
-        $stmt->execute([$id]);
-        $existing = $stmt->fetch();
+        $existing = findProjectByIdOrCode($pdo, $rawId, $projectCode);
 
         if (!$existing) {
-            jsonResponse(false, 'Project not found.', null, 404);
+            jsonResponse(false, 'Project not found in database.', null, 404);
         }
 
+        $id = (int)$existing['id'];
         $del = $pdo->prepare("DELETE FROM `projects` WHERE `id` = ?");
         $del->execute([$id]);
 
         logAudit('PROJECT_DELETED', "Deleted project #{$existing['project_code']}: {$existing['project_name']}", null, $currentUser);
 
-        jsonResponse(true, 'Project deleted successfully.');
+        jsonResponse(true, 'Project deleted from database successfully.');
     }
 
     jsonResponse(false, 'Invalid request action or method.', null, 400);

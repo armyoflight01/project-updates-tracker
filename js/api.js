@@ -70,7 +70,7 @@ const TrackerAPI = (function () {
       }
       try {
         const res = await request('auth.php?action=check', { method: 'GET' });
-        isBackendAvailable = !res.networkError;
+        isBackendAvailable = res.ok && typeof res.success === 'boolean' && 'data' in res;
         return isBackendAvailable;
       } catch (e) {
         isBackendAvailable = false;

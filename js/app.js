@@ -16,26 +16,6 @@
   const SESSION_STORAGE_KEY = 'franchise_ready_auth_session';
   const DEPTS_STORAGE_KEY = 'franchise_ready_departments_v2';
 
-  // Default Users (Admin: ibraheem01 / 123456789)
-  const DEFAULT_USERS = [
-    {
-      id: 'u_1',
-      username: 'ibraheem01',
-      password: '123456789',
-      fullName: 'Ibraheem (Admin)',
-      role: 'admin',
-      createdAt: '2026-11-20'
-    },
-    {
-      id: 'u_2',
-      username: 'user01',
-      password: 'user123',
-      fullName: 'Operations User',
-      role: 'user',
-      createdAt: '2026-11-22'
-    }
-  ];
-
   // Default Departments
   const DEFAULT_DEPARTMENTS = [
     'Business Development',
@@ -631,22 +611,18 @@
 
   async function syncWithBackend(silent = false) {
     if (typeof TrackerAPI === 'undefined' || !TrackerAPI.isHttpServer) {
-      updateDbStatusUI(false, 'LocalStorage Mode');
+      updateDbStatusUI(false, 'Sign-in requires the server');
       return false;
     }
 
     let dbOnline = false;
 
     try {
-      // 1. Verify session with PHP backend (skip overwriting if silent background poll)
-      if (!silent) {
-        const authRes = await TrackerAPI.checkSession();
-        if (authRes.ok && authRes.success && authRes.data) {
-          currentUser = authRes.data;
-          saveSession();
-          updateUserUI();
-        }
-      }
+      // Validate identity on every sync; never trust a browser-stored role.
+      const authRes = await TrackerAPI.checkSession();
+      currentUser = authRes.ok && authRes.success && authRes.data ? authRes.data : null;
+      if (!currentUser || currentUser.role !== 'admin') usersList = [];
+      updateUserUI();
 
       // 2. Fetch live projects from MySQL (authoritative source of truth for all users)
       const projRes = await TrackerAPI.getProjects();
@@ -681,7 +657,7 @@
       // 4. Fetch users from MySQL if Admin
       if (currentUser && currentUser.role === 'admin') {
         const usersRes = await TrackerAPI.getUsers();
-        if (usersRes.ok && usersRes.success && Array.isArray(usersRes.data) && usersRes.data.length > 0) {
+        if (usersRes.ok && usersRes.success && Array.isArray(usersRes.data)) {
           usersList = usersRes.data.map(u => ({
             id: u.id,
             username: u.username,
@@ -691,7 +667,7 @@
             status: u.status || 'active',
             createdAt: u.created_at
           }));
-          saveUsers();
+
           if (el.userManagementModal && el.userManagementModal.classList.contains('show')) {
             renderUsersTable();
           }
@@ -784,69 +760,12 @@
    * Initialize Users & Auth System
    */
   function initUsersAndAuth() {
-    try {
-      const storedUsers = localStorage.getItem(USERS_STORAGE_KEY);
-      if (storedUsers) {
-        usersList = JSON.parse(storedUsers);
-      } else {
-        usersList = JSON.parse(JSON.stringify(DEFAULT_USERS));
-        saveUsers();
-      }
-    } catch (e) {
-      usersList = JSON.parse(JSON.stringify(DEFAULT_USERS));
-    }
-
-    // Load active session or default to admin (ibraheem01)
-    try {
-      const session = localStorage.getItem(SESSION_STORAGE_KEY);
-      if (session) {
-        currentUser = JSON.parse(session);
-        // Sync with usersList in case updated
-        const match = usersList.find(u => u.username === currentUser.username);
-        if (match) {
-          currentUser = {
-            id: match.id,
-            username: match.username,
-            fullName: match.fullName,
-            role: match.role
-          };
-        }
-      } else {
-        // Auto sign-in with default admin account
-        const defaultAdmin = usersList[0];
-        currentUser = {
-          id: defaultAdmin.id,
-          username: defaultAdmin.username,
-          fullName: defaultAdmin.fullName,
-          role: defaultAdmin.role
-        };
-        saveSession();
-      }
-    } catch (e) {
-      currentUser = usersList[0];
-    }
-
+    // PHP's per-browser session cookie is the only authentication authority.
+    localStorage.removeItem(USERS_STORAGE_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    usersList = [];
+    currentUser = null;
     updateUserUI();
-  }
-
-  function saveUsers() {
-    try {
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(usersList));
-    } catch (e) {
-      console.error('Error saving users:', e);
-    }
-  }
-
-  function saveSession() {
-    try {
-      if (currentUser) {
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentUser));
-      } else {
-        localStorage.removeItem(SESSION_STORAGE_KEY);
-      }
-    } catch (e) {
-      console.error('Error saving session:', e);
-    }
   }
 
   function updateUserUI() {
@@ -1041,7 +960,7 @@
           try { await TrackerAPI.logout(); } catch (e) {}
         }
         currentUser = null;
-        saveSession();
+
         updateUserUI();
         el.userDropdownMenu.style.display = 'none';
         showToast(currentLang === 'ar' ? 'تم تسجيل الخروج بنجاح... جاري التحويل' : 'Signed out successfully... Redirecting to login', 'info');
@@ -1072,7 +991,7 @@
     if (el.btnGuestLogin) {
       el.btnGuestLogin.addEventListener('click', () => {
         currentUser = null;
-        saveSession();
+
         updateUserUI();
         closeLoginModal();
         showToast(currentLang === 'ar' ? 'تصفح بوضع الزائر' : 'Browsing in guest mode', 'info');
@@ -1384,46 +1303,31 @@
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
       try {
         const res = await TrackerAPI.login(username, password);
-        if (res.success && res.data) {
+        if (res.ok && res.success && res.data) {
           currentUser = {
             id: res.data.id,
             username: res.data.username,
             fullName: res.data.fullName,
             role: res.data.role
           };
-          saveSession();
+
           updateUserUI();
           closeLoginModal();
           showToast(`${i18n[currentLang].toastLoginSuccess}, ${currentUser.fullName}!`, 'success');
           syncWithBackend();
           return;
-        } else if (!res.networkError) {
+        } else {
           el.loginErrorAlert.textContent = res.message || i18n[currentLang].toastLoginError;
           el.loginErrorAlert.style.display = 'block';
           return;
         }
       } catch (err) {
-        console.warn('API login fallback:', err);
+        console.warn('API login failed:', err);
       }
     }
 
-    const matchedUser = usersList.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password);
-
-    if (matchedUser) {
-      currentUser = {
-        id: matchedUser.id,
-        username: matchedUser.username,
-        fullName: matchedUser.fullName,
-        role: matchedUser.role
-      };
-      saveSession();
-      updateUserUI();
-      closeLoginModal();
-      showToast(`${i18n[currentLang].toastLoginSuccess}, ${currentUser.fullName}!`, 'success');
-    } else {
-      el.loginErrorAlert.textContent = i18n[currentLang].toastLoginError;
-      el.loginErrorAlert.style.display = 'block';
-    }
+    el.loginErrorAlert.textContent = 'Sign-in requires the shared server. Open the hosted website and check the connection.';
+    el.loginErrorAlert.style.display = 'block';
   }
 
   /**
@@ -1477,7 +1381,7 @@
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
       try {
         const res = await TrackerAPI.changePassword(currentPass, newPass, newUsername, newFullName, currentUser.username);
-        if (!res.success) {
+        if (!res.ok || !res.success) {
           if (res.message && (res.message.includes('password') || res.message.includes('Password') || res.message.includes('مرور'))) {
             showFieldError('errCurrentPassword', res.message);
           } else {
@@ -1490,7 +1394,7 @@
         const oldUname = currentUser.username;
         currentUser.username = newUsername;
         currentUser.fullName = newFullName;
-        saveSession();
+
         updateUserUI();
 
         // Update local usersList cache
@@ -1498,39 +1402,18 @@
         if (userIdx !== -1) {
           usersList[userIdx].username = newUsername;
           usersList[userIdx].fullName = newFullName;
-          usersList[userIdx].password = newPass;
-          saveUsers();
+
         }
 
         closeChangePasswordModal();
         showToast(currentLang === 'ar' ? 'تم تحديث كلمة المرور وبيانات الدخول بنجاح! كلمة المرور القديمة أصبحت ملغاة.' : 'Password updated successfully! Old password is now disabled.', 'success');
         return;
       } catch (err) {
-        console.warn('API password change fallback to local:', err);
+        console.warn('API password change failed:', err);
       }
     }
 
-    // LocalStorage fallback for offline mode
-    const userIdx = usersList.findIndex(u => u.username === currentUser.username);
-    if (userIdx !== -1 && usersList[userIdx].password && usersList[userIdx].password !== currentPass) {
-      showFieldError('errCurrentPassword', currentLang === 'ar' ? 'كلمة المرور الحالية غير صحيحة' : 'Current password incorrect');
-      return;
-    }
-
-    if (userIdx !== -1) {
-      usersList[userIdx].username = newUsername;
-      usersList[userIdx].fullName = newFullName;
-      usersList[userIdx].password = newPass;
-      saveUsers();
-    }
-
-    currentUser.username = newUsername;
-    currentUser.fullName = newFullName;
-    saveSession();
-    updateUserUI();
-
-    closeChangePasswordModal();
-    showToast(i18n[currentLang].toastPasswordChanged, 'success');
+    showFieldError('errCurrentPassword', 'Cannot update account. Connect to the shared server and try again.');
   }
 
   /**
@@ -1611,13 +1494,20 @@
 
       const btnDel = tr.querySelector('[data-del-user]');
       if (btnDel) {
-        btnDel.addEventListener('click', () => {
+        btnDel.addEventListener('click', async () => {
           if (confirm(`${currentLang === 'ar' ? 'هل أنت متأكد من حذف المستخدم' : 'Are you sure you want to delete user'} "${u.username}"?`)) {
             if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
-              TrackerAPI.deleteUser({ id: u.id, username: u.username }).catch(e => console.warn('API deleteUser err:', e));
+              const res = await TrackerAPI.deleteUser({ id: u.id, username: u.username });
+              if (!res.ok || !res.success) {
+                showToast(res.message || 'Unable to delete user', 'error');
+                return;
+              }
+            } else {
+              showToast('Account changes require the shared server.', 'error');
+              return;
             }
             usersList = usersList.filter(item => item.username.toLowerCase() !== u.username.toLowerCase());
-            saveUsers();
+
             renderUsersTable();
             showToast(i18n[currentLang].toastUserDeleted, 'info');
           }
@@ -1727,7 +1617,7 @@
         if (password) payload.password = password;
 
         const res = await TrackerAPI.updateUser(payload);
-        if (!res.success) {
+        if (!res.ok || !res.success) {
           showFieldError('errEditUserUsername', res.message || 'Update failed');
           return;
         }
@@ -1740,8 +1630,7 @@
           usersList[idx].email = email;
           usersList[idx].role = role;
           usersList[idx].status = status;
-          if (password) usersList[idx].password = password;
-          saveUsers();
+
         }
 
         // If active user edited their own profile, sync session
@@ -1749,7 +1638,7 @@
           currentUser.username = username;
           currentUser.fullName = fullName;
           currentUser.role = role;
-          saveSession();
+
           updateUserUI();
         }
 
@@ -1758,33 +1647,11 @@
         showToast(currentLang === 'ar' ? `تم تحديث بيانات المستخدم "${username}" وكلمة المرور بنجاح!` : `User "${username}" and password updated successfully!`, 'success');
         return;
       } catch (err) {
-        console.warn('API updateUser fallback:', err);
+        console.warn('API updateUser failed:', err);
       }
     }
 
-    // Local fallback
-    const idx = usersList.findIndex(u => u.username.toLowerCase() === originalUsername.toLowerCase());
-    if (idx !== -1) {
-      usersList[idx].username = username;
-      usersList[idx].fullName = fullName;
-      usersList[idx].email = email;
-      usersList[idx].role = role;
-      usersList[idx].status = status;
-      if (password) usersList[idx].password = password;
-      saveUsers();
-    }
-
-    if (currentUser && currentUser.username.toLowerCase() === originalUsername.toLowerCase()) {
-      currentUser.username = username;
-      currentUser.fullName = fullName;
-      currentUser.role = role;
-      saveSession();
-      updateUserUI();
-    }
-
-    renderUsersTable();
-    closeEditUserModal();
-    showToast(i18n[currentLang].toastUserUpdated, 'success');
+    showFieldError('errEditUserUsername', 'Cannot update account. Connect to the shared server and try again.');
   }
 
   async function handleAddUserSubmit(e) {
@@ -1821,22 +1688,21 @@
           role
         });
 
-        if (!res.success) {
+        if (!res.ok || !res.success || !res.data || !res.data.id) {
           showFieldError('errNewUsername', res.message || 'Failed to create user in database');
           return;
         }
 
         const newUser = {
-          id: res.data ? res.data.id : `u_${Date.now()}`,
-          username: res.data ? res.data.username : username,
-          fullName: res.data ? res.data.fullName : fullName,
-          password: password,
-          role: res.data ? res.data.role : role,
+          id: res.data.id,
+          username: res.data.username,
+          fullName: res.data.fullName,
+          role: res.data.role,
           createdAt: new Date().toISOString().split('T')[0]
         };
 
         usersList.push(newUser);
-        saveUsers();
+
         renderUsersTable();
 
         el.newUsername.value = '';
@@ -1847,36 +1713,11 @@
         showToast(currentLang === 'ar' ? `تم إنشاء المستخدم "${username}" بنجاح! يمكنه تسجيل الدخول الآن.` : `User "${username}" created successfully! They can log in now.`, 'success');
         return;
       } catch (err) {
-        console.warn('API createUser fallback to local:', err);
+        console.warn('API createUser failed:', err);
       }
     }
 
-    // LocalStorage fallback for offline mode
-    const exists = usersList.some(u => u.username.toLowerCase() === username.toLowerCase());
-    if (exists) {
-      showFieldError('errNewUsername', currentLang === 'ar' ? 'اسم المستخدم مسجل مسبقاً' : 'Username already exists');
-      return;
-    }
-
-    const newUser = {
-      id: `u_${Date.now()}`,
-      username,
-      fullName,
-      password,
-      role,
-      createdAt: new Date().toISOString().split('T')[0]
-    };
-
-    usersList.push(newUser);
-    saveUsers();
-    renderUsersTable();
-
-    el.newUsername.value = '';
-    el.newUserFullName.value = '';
-    el.newUserPassword.value = '';
-    el.addUserCard.style.display = 'none';
-
-    showToast(i18n[currentLang].toastUserCreated, 'success');
+    showFieldError('errNewUsername', 'Cannot create account. Connect to the shared server and try again.');
   }
 
   /**

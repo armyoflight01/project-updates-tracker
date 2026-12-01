@@ -4,6 +4,12 @@ services:
     container_name: project-updates-tracker-app
     ports:
       - "8080:80"
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: franchise_ready_tracker
+      DB_USER: tracker
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
     volumes:
       - .:/var/www/html
     depends_on:
@@ -14,9 +20,15 @@ services:
     container_name: project-updates-tracker-db
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: project_tracker
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: franchise_ready_tracker
+      MYSQL_USER: tracker
+      MYSQL_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
     ports:
       - "3307:3306"
     volumes:
+      - tracker-db:/var/lib/mysql
       - ./database.sql:/docker-entrypoint-initdb.d/database.sql
+
+volumes:
+  tracker-db:

@@ -1,6 +1,6 @@
 /**
  * Franchise Ready (فرنشايز ريدي السعودية) - Standalone Login Controller
- * Shared authentication engine, LocalStorage persistence, Bilingual (EN/AR RTL),
+ * Shared PHP authentication, independent browser sessions, Bilingual (EN/AR RTL),
  * and automatic redirection to the dashboard upon successful verification.
  */
 
@@ -11,26 +11,6 @@
   const USERS_STORAGE_KEY = 'franchise_ready_users_v2';
   const SESSION_STORAGE_KEY = 'franchise_ready_auth_session';
   const LANG_STORAGE_KEY = 'franchise_ready_lang';
-
-  // Default Users
-  const DEFAULT_USERS = [
-    {
-      id: 'u_1',
-      username: 'ibraheem01',
-      password: '123456789',
-      fullName: 'Ibraheem (Admin)',
-      role: 'admin',
-      createdAt: '2026-11-20'
-    },
-    {
-      id: 'u_2',
-      username: 'user01',
-      password: 'user123',
-      fullName: 'Operations User',
-      role: 'user',
-      createdAt: '2026-11-22'
-    }
-  ];
 
   // Translation Dictionaries
   const i18n = {
@@ -72,7 +52,6 @@
 
   // State
   let currentLang = 'en';
-  let usersList = [];
 
   // DOM Elements
   const el = {
@@ -139,17 +118,9 @@
   }
 
   function initUsers() {
-    try {
-      const stored = localStorage.getItem(USERS_STORAGE_KEY);
-      if (stored) {
-        usersList = JSON.parse(stored);
-      } else {
-        usersList = JSON.parse(JSON.stringify(DEFAULT_USERS));
-        localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(usersList));
-      }
-    } catch (e) {
-      usersList = JSON.parse(JSON.stringify(DEFAULT_USERS));
-    }
+    // Discard obsolete browser-only credentials and identities.
+    localStorage.removeItem(USERS_STORAGE_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
   }
 
   function bindEvents() {
@@ -212,15 +183,7 @@
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
       try {
         const res = await TrackerAPI.login(username, password);
-        if (res.success && res.data) {
-          const session = {
-            id: res.data.id,
-            username: res.data.username,
-            fullName: res.data.fullName,
-            role: res.data.role
-          };
-          localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-
+        if (res.ok && res.success && res.data) {
           if (el.loginAlert) el.loginAlert.style.display = 'none';
           showToast(`${t.toastLoginSuccess}, ${res.data.fullName}!`, 'success');
 
@@ -228,7 +191,7 @@
             window.location.href = 'index.html';
           }, 600);
           return;
-        } else if (!res.networkError) {
+        } else {
           // Explicit authentication failure or rate-limit from backend
           showError(res.message || t.toastLoginError);
           if (el.btnSubmitLogin) {
@@ -238,32 +201,11 @@
           return;
         }
       } catch (err) {
-        console.warn('Backend login fallback to local:', err);
+        console.warn('Backend login failed:', err);
       }
     }
 
-    // Fallback: LocalStorage Authentication (Offline / File mode)
-    const matched = usersList.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password);
-
-    if (matched) {
-      const session = {
-        id: matched.id,
-        username: matched.username,
-        fullName: matched.fullName,
-        role: matched.role
-      };
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-
-      if (el.loginAlert) el.loginAlert.style.display = 'none';
-      showToast(`${t.toastLoginSuccess}, ${matched.fullName}!`, 'success');
-
-      // Smooth redirection to dashboard
-      setTimeout(() => {
-        window.location.href = 'index.html';
-      }, 700);
-    } else {
-      showError(t.toastLoginError);
-    }
+    showError('Sign-in requires the shared server. Open the hosted website and check the connection.');
 
     if (el.btnSubmitLogin) {
       el.btnSubmitLogin.disabled = false;

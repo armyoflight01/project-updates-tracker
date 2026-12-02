@@ -654,13 +654,20 @@
     let dbOnline = false;
 
     try {
-      // 1. Verify session with PHP backend (skip overwriting if silent background poll)
+      // 1. Verify session / signed token with PHP backend
       if (!silent) {
         const authRes = await TrackerAPI.checkSession();
         if (authRes.ok && authRes.success && authRes.data) {
           currentUser = authRes.data;
           saveSession();
           updateUserUI();
+        } else if (authRes.ok && !authRes.success && !authRes.networkError) {
+          // Server is online, user is not signed in yet -> redirect to login page
+          currentUser = null;
+          saveSession();
+          if (typeof TrackerAPI.clearToken === 'function') TrackerAPI.clearToken();
+          window.location.replace('login.html');
+          return false;
         }
       }
 
@@ -827,8 +834,8 @@
             role: match.role
           };
         }
-      } else {
-        // Auto sign-in with default admin account
+      } else if (typeof TrackerAPI === 'undefined' || !TrackerAPI.isHttpServer) {
+        // Offline file:// preview mode only: default to local admin
         const defaultAdmin = usersList[0];
         currentUser = {
           id: defaultAdmin.id,
@@ -837,6 +844,9 @@
           role: defaultAdmin.role
         };
         saveSession();
+      } else {
+        // Live HTTP/HTTPS server: wait for real PHP session / token check
+        currentUser = null;
       }
     } catch (e) {
       currentUser = usersList[0];
@@ -1551,6 +1561,25 @@
     el.addUserCard.style.display = 'none';
     renderUsersTable();
     el.userManagementModal.classList.add('show');
+
+    // Always pull fresh users list from MySQL
+    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
+      TrackerAPI.getUsers().then(res => {
+        if (res && res.ok && res.success && Array.isArray(res.data)) {
+          usersList = res.data.map(u => ({
+            id: u.id,
+            username: u.username,
+            fullName: u.full_name,
+            email: u.email || '',
+            role: u.role,
+            status: u.status || 'active',
+            createdAt: u.created_at
+          }));
+          saveUsers();
+          renderUsersTable();
+        }
+      }).catch(() => {});
+    }
   }
 
   function closeUserManagementModal() {

@@ -1,61 +1,236 @@
 <?php
 /**
  * Franchise Ready Saudi Arabia (فرنشايز ريدي السعودية)
- * Enterprise Security Engine & Helpers
- * 
+ * Cross-Platform Enterprise Security Engine & Helpers
+ *
+ * Compatible with: Windows, macOS (Safari/Chrome/Firefox), Linux, Mobile,
+ * XAMPP, cPanel, Hostinger, Cloudflare, Nginx/Apache Reverse Proxies, and any IP.
+ *
  * Implements:
- * 1. Security Response Headers (Anti-Clickjacking, MIME Sniffing, XSS)
- * 2. Hardened Session Management (HttpOnly, SameSite, Lifetime, Regeneration)
- * 3. Role-Based Access Control (RBAC: Admin vs User vs Public)
- * 4. Brute-Force Rate Limiting (Tracks failed attempts by IP)
- * 5. Native SQL Injection Defense (Strict Prepared Statements)
- * 6. Audit Trail Logging (User actions, timestamps, IPs)
+ * 1. Cross-Browser Safe Headers & Valid CORS (Never sends '*' with Credentials)
+ * 2. Proxy-Aware HTTPS Session Management (HttpOnly, SameSite=Lax)
+ * 3. Dual-Layer Auth: PHP Session + HMAC-SHA256 Signed Token (X-Auth-Token)
+ * 4. Role-Based Access Control (RBAC: Admin vs User)
+ * 5. Native SQL Injection Defense (Strict PDO Prepared Statements)
+ * 6. Audit Trail Logging
  */
 
 require_once __DIR__ . '/db.php';
 
-// Set strict JSON and security headers
+// Detect HTTPS accurately even behind Cloudflare, Nginx, or Load Balancers
+function isHttpsRequest() {
+    if (!empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443) {
+        return true;
+    }
+    if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https') {
+        return true;
+    }
+    if (!empty($_SERVER['HTTP_CF_VISITOR']) && stripos($_SERVER['HTTP_CF_VISITOR'], 'https') !== false) {
+        return true;
+    }
+    return false;
+}
+
+// Set strict JSON and cross-browser compatible headers
 function sendSecurityHeaders() {
     if (!headers_sent()) {
         header('Content-Type: application/json; charset=UTF-8');
         header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         header('Pragma: no-cache');
         header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
-        header('X-XSS-Protection: 1; mode=block');
         header('Referrer-Policy: strict-origin-when-cross-origin');
-        
-        // CORS: Allow current origin
-        $origin = $_SERVER['HTTP_ORIGIN'] ?? '*';
-        header("Access-Control-Allow-Origin: $origin");
-        header('Access-Control-Allow-Credentials: true');
+
+        // Valid CORS: Only echo exact Origin when present (never '*' with Credentials: true, which breaks Mac Safari & Chrome)
+        if (!empty($_SERVER['HTTP_ORIGIN'])) {
+            header('Access-Control-Allow-Origin: ' . $_SERVER['HTTP_ORIGIN']);
+            header('Vary: Origin');
+            header('Access-Control-Allow-Credentials: true');
+        }
         header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-        header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+        header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Auth-Token, X-Requested-With');
     }
 }
 
-// Start hardened secure session
+// Start proxy-aware cross-browser PHP session
 function startSecureSession() {
     if (session_status() === PHP_SESSION_NONE) {
-        $lifetime = 60 * 60 * 8; // 8 hours
-        session_set_cookie_params([
-            'lifetime' => $lifetime,
-            'path' => '/',
-            'domain' => '',
-            'secure' => isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on',
-            'httponly' => true,
-            'samesite' => 'Lax'
-        ]);
-        session_start();
-        
-        // Auto session expiration check
+        $lifetime = 60 * 60 * 24; // 24 hours
+        $isHttps  = isHttpsRequest();
+
+        @ini_set('session.cookie_httponly', '1');
+        @ini_set('session.use_only_cookies', '1');
+        @ini_set('session.gc_maxlifetime', (string)$lifetime);
+
+        if (PHP_VERSION_ID >= 70300) {
+            session_set_cookie_params([
+                'lifetime' => $lifetime,
+                'path'     => '/',
+                'domain'   => '',
+                'secure'   => $isHttps,
+                'httponly' => true,
+                'samesite' => 'Lax'
+            ]);
+        } else {
+            session_set_cookie_params($lifetime, '/; samesite=Lax', '', $isHttps, true);
+        }
+
+        @session_start();
+
         if (isset($_SESSION['last_activity']) && (time() - $_SESSION['last_activity'] > $lifetime)) {
             session_unset();
-            session_destroy();
-            session_start();
+            @session_destroy();
+            @session_start();
         }
         $_SESSION['last_activity'] = time();
     }
+}
+
+// Internal HMAC signing secret for stateless fallback auth token
+function getAuthTokenSecret() {
+    $envSecret = function_exists('envValue') ? envValue('APP_SECRET', '') : '';
+    if (!empty($envSecret)) {
+        return $envSecret;
+    }
+    return hash('sha256', DB_HOST . '|' . DB_NAME . '|' . DB_USER . '|' . DB_PASS . '|FRANCHISE_READY_AUTH_V1');
+}
+
+// Base64URL helpers
+function base64UrlEncode($data) {
+    return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($data) {
+    $pad = strlen($data) % 4;
+    if ($pad) {
+        $data .= str_repeat('=', 4 - $pad);
+    }
+    return base64_decode(strtr($data, '-_', '+/'));
+}
+
+// Generate cryptographically signed auth token (valid 7 days)
+function generateAuthToken($user) {
+    $payload = [
+        'uid' => (int)$user['id'],
+        'un'  => (string)$user['username'],
+        'rl'  => (string)$user['role'],
+        'exp' => time() + (60 * 60 * 24 * 7)
+    ];
+    $encoded = base64UrlEncode(json_encode($payload));
+    $sig     = base64UrlEncode(hash_hmac('sha256', $encoded, getAuthTokenSecret(), true));
+    return $encoded . '.' . $sig;
+}
+
+// Extract bearer / X-Auth-Token from request headers (Apache, Nginx, CGI, cPanel safe)
+function extractRequestToken() {
+    if (!empty($_SERVER['HTTP_X_AUTH_TOKEN'])) {
+        return trim($_SERVER['HTTP_X_AUTH_TOKEN']);
+    }
+    $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (empty($authHeader) && function_exists('apache_request_headers')) {
+        $headers = @apache_request_headers();
+        if (is_array($headers)) {
+            foreach ($headers as $k => $v) {
+                $lk = strtolower($k);
+                if ($lk === 'x-auth-token' && !empty($v)) {
+                    return trim($v);
+                }
+                if ($lk === 'authorization' && !empty($v)) {
+                    $authHeader = $v;
+                }
+            }
+        }
+    }
+    if (!empty($authHeader) && stripos($authHeader, 'Bearer ') === 0) {
+        return trim(substr($authHeader, 7));
+    }
+    return '';
+}
+
+// Verify signed token and load live active user from MySQL
+function verifyAuthToken($token) {
+    if (empty($token) || strpos($token, '.') === false) {
+        return null;
+    }
+    $parts = explode('.', $token, 2);
+    if (count($parts) !== 2) {
+        return null;
+    }
+    list($encoded, $sig) = $parts;
+    $expected = base64UrlEncode(hash_hmac('sha256', $encoded, getAuthTokenSecret(), true));
+    if (!hash_equals($expected, $sig)) {
+        return null;
+    }
+
+    $payload = json_decode(base64UrlDecode($encoded), true);
+    if (!is_array($payload) || empty($payload['uid']) || empty($payload['exp']) || time() > (int)$payload['exp']) {
+        return null;
+    }
+
+    try {
+        $pdo = getDbConnection();
+        $stmt = $pdo->prepare("SELECT `id`, `username`, `full_name`, `email`, `role`, `status` FROM `users` WHERE `id` = ?");
+        $stmt->execute([(int)$payload['uid']]);
+        $user = $stmt->fetch();
+
+        if ($user && ($user['status'] === 'active' || empty($user['status']))) {
+            // Hydrate PHP session seamlessly
+            $_SESSION['user_id']       = (int)$user['id'];
+            $_SESSION['user_username'] = $user['username'];
+            $_SESSION['user_fullname'] = $user['full_name'];
+            $_SESSION['user_role']     = $user['role'];
+
+            return [
+                'id'       => (int)$user['id'],
+                'username' => $user['username'],
+                'fullName' => $user['full_name'],
+                'email'    => $user['email'] ?? '',
+                'role'     => $user['role']
+            ];
+        }
+    } catch (Exception $e) {
+        error_log("Token verification DB error: " . $e->getMessage());
+    }
+    return null;
+}
+
+// Resolve current authenticated user via PHP Session OR Signed Token
+function getAuthenticatedUser() {
+    startSecureSession();
+
+    // 1. Check PHP Session first (verify live user in DB)
+    if (!empty($_SESSION['user_id'])) {
+        try {
+            $pdo = getDbConnection();
+            $stmt = $pdo->prepare("SELECT `id`, `username`, `full_name`, `email`, `role`, `status` FROM `users` WHERE `id` = ?");
+            $stmt->execute([(int)$_SESSION['user_id']]);
+            $user = $stmt->fetch();
+            if ($user && ($user['status'] === 'active' || empty($user['status']))) {
+                $_SESSION['user_username'] = $user['username'];
+                $_SESSION['user_fullname'] = $user['full_name'];
+                $_SESSION['user_role']     = $user['role'];
+                return [
+                    'id'       => (int)$user['id'],
+                    'username' => $user['username'],
+                    'fullName' => $user['full_name'],
+                    'email'    => $user['email'] ?? '',
+                    'role'     => $user['role']
+                ];
+            }
+        } catch (Exception $e) {
+            // Fall through to token check
+        }
+    }
+
+    // 2. Fallback to signed X-Auth-Token / Authorization Bearer header
+    $token = extractRequestToken();
+    if (!empty($token)) {
+        return verifyAuthToken($token);
+    }
+
+    return null;
 }
 
 // Unified JSON response
@@ -71,13 +246,15 @@ function jsonResponse($success, $message, $data = null, $statusCode = 200) {
     exit;
 }
 
-// Get client IP address
+// Get client IP address (for audit logging only — never blocks access)
 function getClientIp() {
-    if (!empty($_SERVER['HTTP_CLIENT_IP'])) {
-        return $_SERVER['HTTP_CLIENT_IP'];
+    if (!empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
+        return $_SERVER['HTTP_CF_CONNECTING_IP'];
     } elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
         $ips = explode(',', $_SERVER['HTTP_X_FORWARDED_FOR']);
         return trim($ips[0]);
+    } elseif (!empty($_SERVER['HTTP_CLIENT_IP'])) {
+        return $_SERVER['HTTP_CLIENT_IP'];
     }
     return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 }
@@ -88,7 +265,7 @@ function logAudit($action, $details = null, $userId = null, $username = null) {
         $pdo = getDbConnection();
         $ip = getClientIp();
         $ua = substr($_SERVER['HTTP_USER_AGENT'] ?? 'Unknown', 0, 255);
-        
+
         if ($username === null && isset($_SESSION['user_username'])) {
             $username = $_SESSION['user_username'];
             $userId   = $_SESSION['user_id'] ?? null;
@@ -103,41 +280,16 @@ function logAudit($action, $details = null, $userId = null, $username = null) {
         ");
         $stmt->execute([$userId, $username, $action, $details, $ip, $ua]);
     } catch (Exception $e) {
-        // Silently continue if audit log fails so normal flow isn't blocked
         error_log("Audit log failed: " . $e->getMessage());
     }
 }
 
-// Brute-force check: relaxed on localhost/internal IPs, throttles repeated malicious attempts
+// Allow login from any computer, OS (Windows/Mac/Mobile), and IP address without IP lockout
 function checkBruteForce($username) {
-    try {
-        $ip = getClientIp();
-        
-        // Never lock out local development / localhost or root admin
-        if ($ip === '127.0.0.1' || $ip === '::1' || $ip === 'localhost' || strtolower($username) === 'ibraheem01') {
-            return true;
-        }
-
-        $pdo = getDbConnection();
-        $stmt = $pdo->prepare("
-            SELECT COUNT(*) AS failed_count 
-            FROM `login_attempts` 
-            WHERE (`ip_address` = ? OR LOWER(`username`) = LOWER(?)) 
-              AND `attempted_at` > (NOW() - INTERVAL 10 MINUTE)
-        ");
-        $stmt->execute([$ip, $username]);
-        $count = (int)$stmt->fetchColumn();
-
-        if ($count >= 15) {
-            return false; // Throttled
-        }
-        return true;
-    } catch (Exception $e) {
-        return true; // If table doesn't exist yet, proceed
-    }
+    return true;
 }
 
-// Reset all failed logins (maintenance / unlock utility)
+// Reset all failed logins (maintenance utility)
 function resetAllFailedLogins() {
     try {
         $pdo = getDbConnection();
@@ -148,7 +300,7 @@ function resetAllFailedLogins() {
     }
 }
 
-// Record failed login attempt
+// Record failed login attempt (for audit only)
 function recordFailedLogin($username) {
     try {
         $pdo = getDbConnection();
@@ -165,25 +317,20 @@ function clearFailedLogins($username) {
     try {
         $pdo = getDbConnection();
         $ip = getClientIp();
-        $stmt = $pdo->prepare("DELETE FROM `login_attempts` WHERE `ip_address` = ? OR `username` = ?");
+        $stmt = $pdo->prepare("DELETE FROM `login_attempts` WHERE `ip_address` = ? OR LOWER(`username`) = LOWER(?)");
         $stmt->execute([$ip, $username]);
     } catch (Exception $e) {
         error_log("Failed to clear login attempts: " . $e->getMessage());
     }
 }
 
-// Require authenticated session
+// Require authenticated session OR valid signed auth token
 function requireAuth() {
-    startSecureSession();
-    if (empty($_SESSION['user_id']) || empty($_SESSION['user_username'])) {
+    $user = getAuthenticatedUser();
+    if (!$user) {
         jsonResponse(false, 'Unauthorized. Please sign in to access this resource.', null, 401);
     }
-    return [
-        'id'       => $_SESSION['user_id'],
-        'username' => $_SESSION['user_username'],
-        'fullName' => $_SESSION['user_fullname'],
-        'role'     => $_SESSION['user_role']
-    ];
+    return $user;
 }
 
 // Require admin privileges
@@ -197,11 +344,12 @@ function requireAdmin() {
 
 // Read JSON input or POST form body securely
 function getRequestBody() {
-    $contentType = $_SERVER['CONTENT_TYPE'] ?? '';
-    if (stripos($contentType, 'application/json') !== false) {
-        $raw = file_get_contents('php://input');
+    $raw = file_get_contents('php://input');
+    if (!empty($raw)) {
         $data = json_decode($raw, true);
-        return is_array($data) ? $data : [];
+        if (is_array($data)) {
+            return $data;
+        }
     }
     return $_POST;
 }

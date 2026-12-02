@@ -23,30 +23,15 @@ try {
     $pdo = getDbConnection();
 
     // ----------------------------------------------------
-    // GET ?action=check - Verify current logged-in session
+    // GET ?action=check - Verify current logged-in session or token
     // ----------------------------------------------------
     if ($method === 'GET' && $action === 'check') {
-        if (!empty($_SESSION['user_id'])) {
-            // Verify user is still active in database
-            $stmt = $pdo->prepare("SELECT `id`, `username`, `full_name`, `email`, `role`, `status` FROM `users` WHERE `id` = ? AND `status` = 'active'");
-            $stmt->execute([$_SESSION['user_id']]);
-            $user = $stmt->fetch();
-
-            if ($user) {
-                jsonResponse(true, 'Authenticated', [
-                    'id'       => (int)$user['id'],
-                    'username' => $user['username'],
-                    'fullName' => $user['full_name'],
-                    'email'    => $user['email'],
-                    'role'     => $user['role']
-                ]);
-            } else {
-                session_unset();
-                session_destroy();
-                jsonResponse(false, 'Session expired or user inactive', null, 401);
-            }
+        $authUser = getAuthenticatedUser();
+        if ($authUser) {
+            $authUser['token'] = generateAuthToken($authUser);
+            jsonResponse(true, 'Authenticated', $authUser);
         }
-        jsonResponse(false, 'Guest mode - not authenticated', null, 200);
+        jsonResponse(false, 'Not authenticated', null, 200);
     }
 
     // ----------------------------------------------------
@@ -98,8 +83,10 @@ try {
             // Clear brute force counter
             clearFailedLogins($username);
 
-            // Regenerate session ID to prevent session fixation attacks
-            session_regenerate_id(true);
+            // Safely regenerate session ID
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                @session_regenerate_id(false);
+            }
 
             // Populate session
             $_SESSION['user_id']       = (int)$user['id'];
@@ -115,13 +102,16 @@ try {
             // Audit Log
             logAudit('LOGIN_SUCCESS', "User {$user['username']} logged in successfully as {$user['role']}", $user['id'], $user['username']);
 
-            jsonResponse(true, 'Sign in successful. Welcome!', [
+            $userData = [
                 'id'       => (int)$user['id'],
                 'username' => $user['username'],
                 'fullName' => $user['full_name'],
                 'email'    => $user['email'],
                 'role'     => $user['role']
-            ]);
+            ];
+            $userData['token'] = generateAuthToken($userData);
+
+            jsonResponse(true, 'Sign in successful. Welcome!', $userData);
         } else {
             // Record failure for throttling
             recordFailedLogin($username);
@@ -218,12 +208,15 @@ try {
 
         logAudit('PASSWORD_CHANGED', "User '{$targetUser['username']}' updated credentials. New username: '{$newUsername}'.");
 
-        jsonResponse(true, 'Password and credentials updated successfully! Old password is now disabled.', [
+        $updatedUser = [
             'id'       => (int)$targetUser['id'],
             'username' => $newUsername,
             'fullName' => $newFullName,
             'role'     => $targetUser['role']
-        ]);
+        ];
+        $updatedUser['token'] = generateAuthToken($updatedUser);
+
+        jsonResponse(true, 'Password and credentials updated successfully! Old password is now disabled.', $updatedUser);
     }
 
     jsonResponse(false, 'Invalid request action or method.', null, 400);

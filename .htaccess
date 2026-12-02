@@ -1,24 +1,12 @@
 # ====================================================================
-# Franchise Ready Saudi Arabia - Apache / XAMPP Security Rules
-# Prevents direct browser downloads of sensitive files (.env, SQL, etc.)
+# Franchise Ready Saudi Arabia - Universal Apache / Shared Hosting Rules
+# Compatible with XAMPP, cPanel, Hostinger, Namecheap, Linux & Windows
 # ====================================================================
 
-# Disable directory browsing
-Options -Indexes
+DirectoryIndex login.html index.html
 
-# Block access to .env, .gitignore, .git, config.php, database.sql, and Docker files
-<FilesMatch "(^\.env(\..+)?$|^config\.php$|^database\.sql$|^\.git|Dockerfile|docker-compose\.yml)">
-    <IfModule mod_authz_core.c>
-        Require all denied
-    </IfModule>
-    <IfModule !mod_authz_core.c>
-        Order allow,deny
-        Deny from all
-    </IfModule>
-</FilesMatch>
-
-# Protect hidden dotfiles (except .well-known)
-<FilesMatch "^\.(?!well-known)">
+# Block direct web access to secret & config files (no risky Options directive)
+<FilesMatch "^(\.env|\.env\..*|config\.php|database\.sql|Dockerfile|docker-compose\.yml|\.gitignore)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

@@ -99,8 +99,8 @@ The database consists of 6 structured tables:
 Accounts are stored only in the PHP server's MySQL database. Login and account
 creation/editing require a working PHP/MySQL deployment. Static hosting and
 opening HTML files directly cannot provide shared accounts. LocalStorage is still
-used for language and project display data, but never for passwords or identity.
-Each browser keeps its own HttpOnly PHP session cookie.
+used for language, project display data, and the signed auth token added on main; passwords and user records are never stored there.
+Each browser keeps its own HttpOnly PHP session cookie and signed auth token.
 
 The previous offline fallback created browser-only users and compared plaintext
 passwords locally. It also cached passwords after backend account changes and

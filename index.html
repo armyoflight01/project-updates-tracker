@@ -316,6 +316,69 @@
     </section>
   </main>
 
+  <!-- Brand Executive Footer -->
+  <footer class="app-footer">
+    <div class="footer-container">
+      <div class="footer-top-grid">
+        <!-- Brand Column -->
+        <div class="footer-brand-col">
+          <div class="footer-brand-header">
+            <a href="index.html" class="footer-logo-card" title="Franchise Ready - فرنشايز ريدي السعودية">
+              <img src="assets/logo.png" alt="Franchise Ready Logo" class="footer-logo-img">
+            </a>
+            <div>
+              <h3 class="footer-brand-name" data-i18n="footerBrandName">Franchise Ready Saudi Arabia</h3>
+              <span class="footer-brand-ar">فرنشايز ريدي السعودية</span>
+            </div>
+          </div>
+          <p class="footer-brand-desc" data-i18n="footerBrandDesc">
+            Executive Project &amp; Updates Tracker for real-time initiative oversight, milestone progress tracking, and multi-department operational coordination.
+          </p>
+        </div>
+
+        <!-- Quick Links Column -->
+        <div class="footer-links-col">
+          <h4 class="footer-col-title" data-i18n="footerQuickLinks">Portal Navigation</h4>
+          <ul class="footer-nav-list">
+            <li><a href="index.html" data-i18n="footerLinkDashboard">Executive Dashboard</a></li>
+            <li><a href="login.html" data-i18n="menuStandaloneLogin">Login Page</a></li>
+            <li><a href="api/install.php" target="_blank" data-i18n="menuDatabaseSetup">Database Setup &amp; Diagnostics</a></li>
+          </ul>
+        </div>
+
+        <!-- System & Version Column -->
+        <div class="footer-meta-col">
+          <h4 class="footer-col-title" data-i18n="footerSystemInfo">System &amp; Security</h4>
+          <div class="footer-badges-stack">
+            <span class="version-badge">
+              <span class="version-dot"></span>
+              <span data-i18n="appVersion">Version 1.1.0</span>
+            </span>
+            <span class="footer-security-pill">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+              <span data-i18n="footerSecurityNote">Secured Enterprise Portal</span>
+            </span>
+          </div>
+          <p class="footer-tech-note" data-i18n="footerTechNote">Bilingual EN / AR RTL &bull; Role-Based Access &bull; Live MySQL Sync</p>
+        </div>
+      </div>
+
+      <!-- Bottom Copyright & Version Bar -->
+      <div class="footer-bottom-bar">
+        <p class="footer-copyright">
+          &copy; 2026 <strong data-i18n="footerBrandName">Franchise Ready Saudi Arabia</strong> &bull; فرنشايز ريدي السعودية. <span data-i18n="footerRights">All rights reserved.</span>
+        </p>
+        <div class="footer-bottom-right">
+          <span class="footer-portal-tag" data-i18n="appTitle">Project &amp; Updates Tracker</span>
+          <span class="footer-sep">&bull;</span>
+          <span class="footer-version-inline" data-i18n="appVersion">Version 1.1.0</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
   <!-- Mobile Floating Action Button (FAB) -->
   <button type="button" class="fab-new-project" id="fabNewProject" aria-label="Add New Project" title="Add New Project">
     <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -533,8 +596,7 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-cancel" id="btnGuestLogin" data-i18n="btnContinueGuest">Guest View</button>
-          <button type="submit" class="btn btn-primary btn-new-project" data-i18n="btnSignIn">Sign In</button>
+          <button type="submit" class="btn btn-primary btn-new-project" style="width: 100%;" data-i18n="btnSignIn">Sign In</button>
         </div>
       </form>
     </div>

@@ -692,8 +692,11 @@
 
       return dbOnline;
     } catch (err) {
-      console.warn('Backend sync fallback to LocalStorage:', err);
-      updateDbStatusUI(false, 'Offline Mode');
+      console.warn('Backend sync failed:', err);
+      currentUser = null;
+      usersList = [];
+      updateUserUI();
+      updateDbStatusUI(false, 'Server unavailable');
       return false;
     }
   }

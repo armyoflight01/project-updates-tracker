@@ -37,8 +37,10 @@ const assert = require('node:assert/strict');
     // A forged/stale local identity must not authenticate a fresh browser.
     await pageB.goto(`${base}/index.html`);
     await pageB.evaluate(() => localStorage.setItem('franchise_ready_auth_session', JSON.stringify({username:'ibraheem01', role:'admin'})));
+    await pageB.evaluate(() => localStorage.setItem('franchise_ready_users_v2', JSON.stringify([{username:'ibraheem01', password:'123456789', role:'admin'}])));
     await pageB.reload();
     assert.equal(await pageB.locator('#userRoleBadge').textContent(), 'Guest');
+    assert.equal(await pageB.evaluate(() => localStorage.getItem('franchise_ready_users_v2')), null);
     await pageB.click('#btnUserMenu');
     await pageB.fill('#loginUsername', username);
     await pageB.fill('#loginPassword', 'incorrect-password');

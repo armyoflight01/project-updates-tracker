@@ -130,8 +130,16 @@
       roleAdmin: 'Admin (Full Control)',
       roleUser: 'User (Standard Access)',
       hintDefaultCreds: 'Default Admin Login:',
-      btnContinueGuest: 'Guest View',
       btnSignIn: 'Sign In',
+      appVersion: 'Version 1.1.0',
+      footerBrandName: 'Franchise Ready Saudi Arabia',
+      footerBrandDesc: 'Executive Project & Updates Tracker for real-time initiative oversight, milestone progress tracking, and multi-department operational coordination.',
+      footerQuickLinks: 'Portal Navigation',
+      footerLinkDashboard: 'Executive Dashboard',
+      footerSystemInfo: 'System & Security',
+      footerSecurityNote: 'Secured Enterprise Portal',
+      footerTechNote: 'Bilingual EN / AR RTL • Role-Based Access • Live MySQL Sync',
+      footerRights: 'All rights reserved.',
       titleChangePassword: 'Change Password / Profile',
       lblCurrentPassword: 'Current Password',
       lblNewPassword: 'New Password',
@@ -252,8 +260,16 @@
       roleAdmin: 'مسؤول (تحكم كامل)',
       roleUser: 'مستخدم (صلاحيات أساسية)',
       hintDefaultCreds: 'بيانات تسجيل الدخول الافتراضية:',
-      btnContinueGuest: 'تصفح كزائر',
       btnSignIn: 'تسجيل الدخول',
+      appVersion: 'الإصدار 1.1.0',
+      footerBrandName: 'فرنشايز ريدي السعودية',
+      footerBrandDesc: 'نظام المتابعة التنفيذية للمشاريع والتحديثات لمراقبة المبادرات ونسب الإنجاز والتنسيق التشغيلي بين الإدارات بشكل مباشر.',
+      footerQuickLinks: 'روابط البوابة',
+      footerLinkDashboard: 'لوحة التحكم التنفيذية',
+      footerSystemInfo: 'النظام والأمان',
+      footerSecurityNote: 'بوابة مؤسسية مؤمّنة',
+      footerTechNote: 'ثنائي اللغة عربي / إنجليزي • صلاحيات وصول • مزامنة MySQL مباشرة',
+      footerRights: 'جميع الحقوق محفوظة.',
       titleChangePassword: 'تغيير كلمة المرور / الملف الشخصي',
       lblCurrentPassword: 'كلمة المرور الحالية',
       lblNewPassword: 'كلمة المرور الجديدة',
@@ -1069,15 +1085,6 @@
 
     // Login Modal Events
     if (el.btnCloseLoginModal) el.btnCloseLoginModal.addEventListener('click', closeLoginModal);
-    if (el.btnGuestLogin) {
-      el.btnGuestLogin.addEventListener('click', () => {
-        currentUser = null;
-        saveSession();
-        updateUserUI();
-        closeLoginModal();
-        showToast(currentLang === 'ar' ? 'تصفح بوضع الزائر' : 'Browsing in guest mode', 'info');
-      });
-    }
     if (el.loginForm) el.loginForm.addEventListener('submit', handleLoginSubmit);
 
     // Change Password Form

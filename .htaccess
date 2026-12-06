@@ -5,8 +5,21 @@
 
 DirectoryIndex login.html index.html
 
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(admin|migrations|tests)/ - [F,L]
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+    RewriteCond %{HTTPS} !=on
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</IfModule>
+
+# Existing deployments may still contain the old public installer.
+<Files "install.php">
+    Require all denied
+</Files>
+
 # Block direct web access to secret & config files (no risky Options directive)
-<FilesMatch "^(\.env|\.env\..*|config\.php|database\.sql|Dockerfile|docker-compose\.yml|\.gitignore)$">
+<FilesMatch "^(\.env|\.env\..*|config\.php|database\.sql|Dockerfile|docker-compose\.yml|\.gitignore)$|\.sql$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

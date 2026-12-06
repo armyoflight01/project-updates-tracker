@@ -7,35 +7,10 @@ const TrackerAPI = (function () {
   'use strict';
 
   const BASE_URL = 'api/';
-  const TOKEN_STORAGE_KEY = 'franchise_ready_auth_token';
 
   // Detect whether running via HTTP/HTTPS server (e.g. XAMPP Apache or live domain)
   const isHttpServer = window.location.protocol.startsWith('http');
   let isBackendAvailable = null;
-
-  function getToken() {
-    try {
-      return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
-    } catch (e) {
-      return '';
-    }
-  }
-
-  function setToken(token) {
-    try {
-      if (token) {
-        localStorage.setItem(TOKEN_STORAGE_KEY, token);
-      } else {
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
-      }
-    } catch (e) {
-      // Ignore storage errors in private browsing
-    }
-  }
-
-  function clearToken() {
-    setToken('');
-  }
 
   async function request(endpoint, options = {}) {
     const url = BASE_URL + endpoint;
@@ -43,12 +18,6 @@ const TrackerAPI = (function () {
       'Accept': 'application/json',
       'X-Requested-With': 'XMLHttpRequest'
     };
-
-    const token = getToken();
-    if (token) {
-      defaultHeaders['X-Auth-Token'] = token;
-      defaultHeaders['Authorization'] = 'Bearer ' + token;
-    }
 
     if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData)) {
       defaultHeaders['Content-Type'] = 'application/json';
@@ -90,9 +59,6 @@ const TrackerAPI = (function () {
 
   return {
     isHttpServer,
-    getToken,
-    setToken,
-    clearToken,
 
     /**
      * Check if PHP API is responsive and MySQL is accessible
@@ -120,38 +86,25 @@ const TrackerAPI = (function () {
     // Authentication
     // ----------------------------------------------------
     async checkSession() {
-      const res = await request('auth.php?action=check', { method: 'GET' });
-      if (res.success && res.data && res.data.token) {
-        setToken(res.data.token);
-      }
-      return res;
+      return request('auth.php?action=check', { method: 'GET' });
     },
 
     async login(username, password) {
-      const res = await request('auth.php?action=login', {
+      return request('auth.php?action=login', {
         method: 'POST',
         body: { username, password }
       });
-      if (res.success && res.data && res.data.token) {
-        setToken(res.data.token);
-      }
-      return res;
     },
 
     async logout() {
-      clearToken();
       return request('auth.php?action=logout', { method: 'POST' });
     },
 
     async changePassword(oldPassword, newPassword, newUsername, newFullName, currentUsername = '') {
-      const res = await request('auth.php?action=change_password', {
+      return request('auth.php?action=change_password', {
         method: 'POST',
         body: { oldPassword, newPassword, newUsername, newFullName, currentUsername }
       });
-      if (res.success && res.data && res.data.token) {
-        setToken(res.data.token);
-      }
-      return res;
     },
 
     // ----------------------------------------------------
@@ -191,6 +144,13 @@ const TrackerAPI = (function () {
       return request('projects.php?action=delete', {
         method: 'POST',
         body
+      });
+    },
+
+    async assignProjectOwner(id, ownerUserId) {
+      return request('projects.php?action=assign_owner', {
+        method: 'POST',
+        body: { id, owner_user_id: ownerUserId }
       });
     },
 

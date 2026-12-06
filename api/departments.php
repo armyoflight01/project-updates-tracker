@@ -21,6 +21,7 @@ if ($method === 'OPTIONS') {
 
 try {
     $pdo = getDbConnection();
+    requireAuth();
 
     // ----------------------------------------------------
     // GET - Retrieve Departments
@@ -70,5 +71,5 @@ try {
     jsonResponse(false, 'Invalid request method.', null, 400);
 
 } catch (Exception $e) {
-    jsonResponse(false, 'Server Error: ' . $e->getMessage(), null, 500);
+    jsonResponse(false, APP_ENV === 'production' ? 'Server error.' : 'Server Error: ' . $e->getMessage(), null, 500);
 }

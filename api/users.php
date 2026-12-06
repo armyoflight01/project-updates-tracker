@@ -58,6 +58,7 @@ try {
         if (strlen($password) < 6) {
             jsonResponse(false, 'Password must be at least 6 characters long.', null, 400);
         }
+        if (isRetiredSeedPassword($password)) jsonResponse(false, 'Choose a different password.', null, 400);
 
         $role = ($role === 'admin') ? 'admin' : 'user';
 
@@ -136,23 +137,28 @@ try {
 
         $role = ($role === 'admin') ? 'admin' : 'user';
         $status = in_array($status, ['active', 'inactive', 'suspended']) ? $status : 'active';
+        if ($target['role'] === 'admin' && $target['status'] === 'active' && ($role !== 'admin' || $status !== 'active')) {
+            $count = (int)$pdo->query("SELECT COUNT(*) FROM `users` WHERE `role` = 'admin' AND `status` = 'active'")->fetchColumn();
+            if ($count <= 1) jsonResponse(false, 'The final active administrator cannot be disabled or demoted.', null, 403);
+        }
 
         // Update with optional new password
         if (!empty($password)) {
             if (strlen($password) < 6) {
                 jsonResponse(false, 'Password must be at least 6 characters long.', null, 400);
             }
+            if (isRetiredSeedPassword($password)) jsonResponse(false, 'Choose a different password.', null, 400);
             $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 10]);
             $stmt = $pdo->prepare("
                 UPDATE `users` 
-                SET `username` = ?, `full_name` = ?, `email` = ?, `role` = ?, `status` = ?, `password` = ? 
+                SET `username` = ?, `full_name` = ?, `email` = ?, `role` = ?, `status` = ?, `password` = ?, `auth_version` = `auth_version` + 1
                 WHERE `id` = ?
             ");
             $stmt->execute([$username, $fullName, !empty($email) ? $email : null, $role, $status, $hash, $target['id']]);
         } else {
             $stmt = $pdo->prepare("
                 UPDATE `users` 
-                SET `username` = ?, `full_name` = ?, `email` = ?, `role` = ?, `status` = ? 
+                SET `username` = ?, `full_name` = ?, `email` = ?, `role` = ?, `status` = ?, `auth_version` = `auth_version` + 1
                 WHERE `id` = ?
             ");
             $stmt->execute([$username, $fullName, !empty($email) ? $email : null, $role, $status, $target['id']]);
@@ -201,9 +207,10 @@ try {
             jsonResponse(false, 'You cannot delete your own active administrator account.', null, 400);
         }
 
-        // Protect primary root admin
-        if (strtolower($target['username']) === 'ibraheem01') {
-            jsonResponse(false, 'The root administrator account (ibraheem01) cannot be deleted.', null, 403);
+        // Never remove the final active administrator.
+        if ($target['role'] === 'admin') {
+            $count = (int)$pdo->query("SELECT COUNT(*) FROM `users` WHERE `role` = 'admin' AND `status` = 'active'")->fetchColumn();
+            if ($count <= 1) jsonResponse(false, 'The final active administrator cannot be deleted.', null, 403);
         }
 
         $del = $pdo->prepare("DELETE FROM `users` WHERE `id` = ?");
@@ -217,5 +224,5 @@ try {
     jsonResponse(false, 'Invalid request action or method.', null, 400);
 
 } catch (Exception $e) {
-    jsonResponse(false, 'Server Error: ' . $e->getMessage(), null, 500);
+    jsonResponse(false, APP_ENV === 'production' ? 'Server error.' : 'Server Error: ' . $e->getMessage(), null, 500);
 }

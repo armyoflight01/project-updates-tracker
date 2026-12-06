@@ -22,14 +22,11 @@
       loginPageDesc: 'Enter your administrative or staff credentials to access the Project & Updates Tracker.',
       lblUsername: 'Username',
       lblPassword: 'Password',
-      hintDefaultCreds: 'Default Admin Login:',
-      btnAutoFill: 'Auto Fill',
       btnSignIn: 'Sign In to Portal',
       appVersion: 'Version 1.1.0',
       loginRights: 'All rights reserved.',
       toastLoginSuccess: 'Welcome back',
       toastLoginError: 'Invalid username or password. Please try again.',
-      toastAutoFilled: 'Demo admin credentials loaded'
     },
     ar: {
       langToggleText: 'English',
@@ -39,14 +36,11 @@
       loginPageDesc: 'أدخل بيانات تسجيل الدخول الإدارية أو الوظيفية للوصول إلى نظام متابعة المشاريع والتحديثات.',
       lblUsername: 'اسم المستخدم',
       lblPassword: 'كلمة المرور',
-      hintDefaultCreds: 'بيانات تسجيل الدخول الافتراضية:',
-      btnAutoFill: 'تعبئة تلقائية',
       btnSignIn: 'تسجيل الدخول إلى البوابة',
       appVersion: 'الإصدار 1.1.0',
       loginRights: 'جميع الحقوق محفوظة.',
       toastLoginSuccess: 'مرحباً بعودتك',
       toastLoginError: 'اسم المستخدم أو كلمة المرور غير صحيحة. يرجى المحاولة مرة أخرى.',
-      toastAutoFilled: 'تم إدراج بيانات المسؤول الافتراضية'
     }
   };
 
@@ -62,7 +56,6 @@
     inputUsername: document.getElementById('inputUsername'),
     inputPassword: document.getElementById('inputPassword'),
     btnTogglePassword: document.getElementById('btnTogglePassword'),
-    btnFillDemo: document.getElementById('btnFillDemo'),
     loginAlert: document.getElementById('loginAlert'),
     btnSubmitLogin: document.getElementById('btnSubmitLogin'),
     toastContainer: document.getElementById('toastContainer')
@@ -114,7 +107,7 @@
       }
     });
 
-    if (el.inputUsername) el.inputUsername.placeholder = currentLang === 'ar' ? 'مثال: ibraheem01' : 'e.g., ibraheem01';
+    if (el.inputUsername) el.inputUsername.placeholder = currentLang === 'ar' ? 'اسم المستخدم' : 'Username';
   }
 
   function initUsers() {
@@ -139,21 +132,6 @@
         const isPassword = el.inputPassword.type === 'password';
         el.inputPassword.type = isPassword ? 'text' : 'password';
         el.btnTogglePassword.textContent = isPassword ? '🙈' : '👁';
-      });
-    }
-
-    // Auto Fill Demo Credentials
-    if (el.btnFillDemo) {
-      el.btnFillDemo.addEventListener('click', () => {
-        el.inputUsername.value = 'ibraheem01';
-        el.inputPassword.value = '123456789';
-        if (el.loginAlert) el.loginAlert.style.display = 'none';
-        showToast(i18n[currentLang].toastAutoFilled, 'info');
-
-        // Automatically unlock any previous rate limits
-        if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
-          fetch('api/auth.php?action=unlock').catch(() => {});
-        }
       });
     }
 

@@ -27,9 +27,9 @@
             <span class="live-status-badge">
               <span class="live-dot"></span> <span data-i18n="liveStatus">Live Status</span>
             </span>
-            <a href="api/install.php" target="_blank" class="live-status-badge db-status-badge" id="headerDbBadge" title="MySQL / PHP Backend Diagnostic" style="text-decoration:none; margin-left:6px;">
+            <span target="_blank" class="live-status-badge db-status-badge" id="headerDbBadge" title="MySQL / PHP Backend Diagnostic" style="text-decoration:none; margin-left:6px;">
               <span class="live-dot" id="headerDbDot" style="background: #10b981;"></span> <span id="headerDbText">MySQL Connected</span>
-            </a>
+            </span>
           </div>
           <p class="app-subtitle" data-i18n="appSubtitle">Franchise Ready Saudi Arabia &bull; فرنشايز ريدي &bull; Executive Oversight of Active Initiatives &amp; Milestone Progress</p>
         </div>
@@ -40,8 +40,8 @@
         <div class="user-session-wrap" id="userSessionWrap">
           <button type="button" class="btn btn-user-profile" id="btnUserMenu" aria-expanded="false" title="User Account">
             <span class="user-avatar-mini" id="userMiniAvatar">A</span>
-            <span class="user-name-label" id="userNameLabel">ibraheem01</span>
-            <span class="user-role-badge" id="userRoleBadge">Admin</span>
+            <span class="user-name-label" id="userNameLabel">Sign In</span>
+            <span class="user-role-badge" id="userRoleBadge">Guest</span>
             <span class="dropdown-caret">▾</span>
           </button>
 
@@ -68,10 +68,6 @@
               <span data-i18n="menuStandaloneLogin">Login Page</span>
             </a>
             <!-- Database Setup / Diagnostics -->
-            <a href="api/install.php" target="_blank" class="dropdown-item">
-              <span class="dropdown-icon">🗄️</span>
-              <span data-i18n="menuDatabaseSetup">Database Setup & Diagnostics</span>
-            </a>
             <div class="dropdown-divider"></div>
             <!-- Logout -->
             <button type="button" class="dropdown-item text-danger" id="btnLogout">
@@ -197,6 +193,9 @@
     </section>
 
     <!-- Toolbar: Search & Status Filter Tabs -->
+    <div class="overdue-summary" style="margin: 0 0 12px 0; font-weight:600;">
+      <span data-i18n="overdueLabel">Overdue</span>: <span id="kpiOverdue">0</span>
+    </div>
     <section class="toolbar-section">
       <div class="search-input-wrapper">
         <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -216,6 +215,9 @@
         </button>
         <button type="button" class="filter-btn" data-filter="Delayed / Urgent">
           <span data-i18n="filterDelayed">Delayed / Urgent</span> <span class="badge-count alert-count" id="countDelayed">0</span>
+        </button>
+        <button type="button" class="filter-btn" data-filter="overdue">
+          <span data-i18n="overdueLabel">Overdue</span> <span class="badge-count alert-count" id="countOverdue">0</span>
         </button>
         <button type="button" class="filter-btn" data-filter="Completed">
           <span data-i18n="filterCompleted">Completed</span> <span class="badge-count" id="countCompleted">0</span>
@@ -301,15 +303,6 @@
         </div>
 
         <div class="footer-meta">
-          <button type="button" class="btn-text-action" id="btnResetData">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path>
-              <path d="M21 3v5h-5"></path>
-              <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
-              <path d="M8 16H3v5"></path>
-            </svg>
-            <span data-i18n="resetSampleData">Reset Sample Data</span>
-          </button>
           <span class="last-sync-time" id="lastSyncTime">Updated: Nov 24, 2026</span>
         </div>
       </div>
@@ -342,7 +335,7 @@
           <ul class="footer-nav-list">
             <li><a href="index.html" data-i18n="footerLinkDashboard">Executive Dashboard</a></li>
             <li><a href="login.html" data-i18n="menuStandaloneLogin">Login Page</a></li>
-            <li><a href="api/install.php" target="_blank" data-i18n="menuDatabaseSetup">Database Setup &amp; Diagnostics</a></li>
+            <li></li>
           </ul>
         </div>
 
@@ -411,8 +404,9 @@
           <div class="form-row form-grid-2">
             <div class="form-group">
               <label for="projectCode"><span data-i18n="lblProjectCode">PROJECT CODE</span> <span class="required">*</span></label>
-              <input type="text" id="projectCode" class="form-control" placeholder="PRJ-101" required>
+              <select id="projectCode" class="form-control" required></select>
               <small class="field-error" id="errProjectCode"></small>
+              <small id="projectCodeAvailability"></small>
             </div>
             <div class="form-group">
               <label for="projectName"><span data-i18n="lblProjectName">PROJECT NAME</span> <span class="required">*</span></label>
@@ -421,6 +415,10 @@
             </div>
           </div>
 
+          <div class="form-group" id="ownerAssignGroup" style="display:none">
+            <label for="ownerUserId">Project owner / مالك المشروع</label>
+            <select id="ownerUserId" class="form-control"></select>
+          </div>
           <!-- Row 2: Department (Choose or Add) & Manager -->
           <div class="form-row form-grid-2">
             <!-- Client / Department with Choose Dropdown & "+ Add New" button -->
@@ -576,18 +574,12 @@
 
           <div class="form-group">
             <label for="loginUsername"><span data-i18n="lblUsername">Username</span> <span class="required">*</span></label>
-            <input type="text" id="loginUsername" class="form-control" placeholder="e.g. ibraheem01" required autocomplete="username">
+            <input type="text" id="loginUsername" class="form-control" placeholder="Username" required autocomplete="username">
           </div>
 
           <div class="form-group">
             <label for="loginPassword"><span data-i18n="lblPassword">Password</span> <span class="required">*</span></label>
             <input type="password" id="loginPassword" class="form-control" placeholder="•••••••••" required autocomplete="current-password">
-          </div>
-
-          <!-- Credentials hint for user -->
-          <div class="login-credentials-hint">
-            <span class="hint-title" data-i18n="hintDefaultCreds">Default Admin Login:</span>
-            <code>ibraheem01</code> / <code>123456789</code>
           </div>
 
           <div style="text-align: center; margin-top: 12px;">
@@ -854,7 +846,7 @@
     <p class="print-meta-line"><span data-i18n="printGen">Generated on</span> <span id="printDateStamp"></span> &bull; <span data-i18n="printPortal">Executive Management Portal</span></p>
   </div>
 
-  <script src="js/api.js?v=20261202-2"></script>
-  <script src="js/app.js?v=20261202-2"></script>
+  <script src="js/api.js?v=20261206-1"></script>
+  <script src="js/app.js?v=20261206-1"></script>
 </body>
 </html>

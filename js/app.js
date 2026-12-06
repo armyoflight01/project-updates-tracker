@@ -1,7 +1,7 @@
 /**
  * Franchise Ready (فرنشايز ريدي السعودية) - Executive Tracker Controller
  * Fully Bilingual: English (LTR) & Arabic (RTL) with LocalStorage persistence,
- * User Authentication (Admin & User roles with default credentials: ibraheem01 / 123456789),
+ * User authentication through server sessions,
  * Dynamic Client / Department Selection and Creation,
  * Responsive UI (Mobile, Tablet, Desktop), Print/PDF, CSV Export, and Search/Filters.
  */
@@ -40,6 +40,7 @@
       kpiTotal: 'TOTAL PROJECTS',
       kpiInProgress: 'IN PROGRESS',
       kpiDelayed: 'DELAYED / URGENT',
+      overdueLabel: 'Overdue',
       kpiCompleted: 'COMPLETED',
       searchPlaceholder: 'Search project name, department, manager, or updates...',
       filterAll: 'All Projects',
@@ -59,7 +60,6 @@
       legendOnTrack: 'On Track / In Progress',
       legendDelayed: 'Critical / Delayed Action Required',
       inlineEditHint: 'Click directly on any Latest Update cell to edit inline',
-      resetSampleData: 'Reset Sample Data',
       updatedPrefix: 'Updated',
       modalAddTitle: 'Add New Project',
       modalEditPrefix: 'Edit Project',
@@ -99,7 +99,6 @@
       menuManageUsers: 'Manage Users',
       menuChangePassword: 'Change Password',
       menuStandaloneLogin: 'Login Page',
-      menuDatabaseSetup: 'Database Setup & Diagnostics',
       linkOpenLoginPage: 'Open Dedicated Login Page →',
       menuLogout: 'Sign Out',
       modalLoginTitle: 'Executive Portal Sign In',
@@ -109,7 +108,6 @@
       lblRole: 'Role',
       roleAdmin: 'Admin (Full Control)',
       roleUser: 'User (Standard Access)',
-      hintDefaultCreds: 'Default Admin Login:',
       btnSignIn: 'Sign In',
       appVersion: 'Version 1.1.0',
       footerBrandName: 'Franchise Ready Saudi Arabia',
@@ -143,7 +141,6 @@
       btnEdit: 'Edit This User',
       toastUserUpdated: 'User and password updated successfully',
       btnClose: 'Close',
-      toastSampleRestored: 'Franchise Ready sample projects restored',
       toastProjectSaved: 'Project saved successfully',
       toastProjectAdded: 'New project added to tracker',
       toastProjectUpdated: 'Project updated successfully',
@@ -170,6 +167,7 @@
       kpiTotal: 'إجمالي المشاريع',
       kpiInProgress: 'قيد التنفيذ',
       kpiDelayed: 'متأخر / عاجل',
+      overdueLabel: 'متأخر عن الموعد',
       kpiCompleted: 'مكتمل',
       searchPlaceholder: 'البحث عن اسم المشروع، القسم، المدير، أو التحديثات...',
       filterAll: 'جميع المشاريع',
@@ -189,7 +187,6 @@
       legendOnTrack: 'تسير حسب الخطة / قيد التنفيذ',
       legendDelayed: 'حرج / يتطلب إجراءات عاجلة',
       inlineEditHint: 'انقر مباشرة على أي خلية لتعديل آخر التحديثات فورياً',
-      resetSampleData: 'استعادة البيانات التجريبية',
       updatedPrefix: 'تم التحديث',
       modalAddTitle: 'إضافة مشروع جديد',
       modalEditPrefix: 'تعديل المشروع',
@@ -229,7 +226,6 @@
       menuManageUsers: 'إدارة المستخدمين',
       menuChangePassword: 'تغيير كلمة المرور',
       menuStandaloneLogin: 'صفحة تسجيل الدخول',
-      menuDatabaseSetup: 'إعداد قاعدة البيانات والتشخيص',
       linkOpenLoginPage: 'فتح صفحة تسجيل الدخول المستقلة ←',
       menuLogout: 'تسجيل الخروج',
       modalLoginTitle: 'تسجيل الدخول إلى البوابة التنفيذية',
@@ -239,7 +235,6 @@
       lblRole: 'الصلاحية',
       roleAdmin: 'مسؤول (تحكم كامل)',
       roleUser: 'مستخدم (صلاحيات أساسية)',
-      hintDefaultCreds: 'بيانات تسجيل الدخول الافتراضية:',
       btnSignIn: 'تسجيل الدخول',
       appVersion: 'الإصدار 1.1.0',
       footerBrandName: 'فرنشايز ريدي السعودية',
@@ -292,94 +287,6 @@
   };
 
   // Sample Data matching Franchise Ready Executive Portfolio (Bilingual)
-  const DEFAULT_SAMPLE_PROJECTS = [
-    {
-      id: 'PRJ-101',
-      code: 'PRJ-101',
-      name_en: 'Catering & Hospitality Division Launch',
-      name_ar: 'إطلاق قطاع الضيافة وخدمات الإعاشة والتموين',
-      department: 'Business Development',
-      manager_en: 'Khalid Al-Otaibi',
-      manager_ar: 'خالد العتيبي',
-      status: 'In Progress',
-      progress: 85,
-      dueDate: '2026-12-05',
-      latestUpdates_en: 'Corporate profile and buffet menus finalized; finalizing tableware supplier contracts.',
-      latestUpdates_ar: 'تم اعتماد الملف التعريفي وقوائم البوفيه؛ جاري إنهاء عقود موردي أدوات الضيافة الفاخرة.',
-      updatedAt_en: '2 hours ago',
-      updatedAt_ar: 'منذ ساعتين',
-      lastModified: new Date(Date.now() - 2 * 3600 * 1000).toISOString()
-    },
-    {
-      id: 'PRJ-102',
-      code: 'PRJ-102',
-      name_en: 'Specialty Coffee Bar & Expo Setup',
-      name_ar: 'تجهيز ركن القهوة المختصة وجناح المعرض الدولي',
-      department: 'Events & Exhibitions',
-      manager_en: 'Sarah Al-Mansoor',
-      manager_ar: 'سارة المنصور',
-      status: 'Delayed / Urgent',
-      progress: 60,
-      dueDate: '2026-11-28',
-      latestUpdates_en: 'Specialty coffee bar equipment shipment delayed at customs; backup local vendor sourced.',
-      latestUpdates_ar: 'تأخرت شحنة معدات البار في الجمارك؛ تم توفير مورد محلي بديل للتركيب الفوري.',
-      updatedAt_en: 'Today, 10:30 AM',
-      updatedAt_ar: 'اليوم، 10:30 صباحاً',
-      lastModified: new Date(Date.now() - 4 * 3600 * 1000).toISOString()
-    },
-    {
-      id: 'PRJ-103',
-      code: 'PRJ-103',
-      name_en: 'Hospitality Operations & Logistics Contract',
-      name_ar: 'عقد العمليات التشغيلية وسلاسل الإمداد اللوجستية',
-      department: 'Operations & Logistics',
-      manager_en: 'Tariq Al-Dossary',
-      manager_ar: 'طارق الدوسري',
-      status: 'Completed',
-      progress: 100,
-      dueDate: '2026-11-20',
-      latestUpdates_en: 'Annual contract signed and full daily hospitality operations commenced with zero issues.',
-      latestUpdates_ar: 'تم توقيع العقد السنوي وبدء عمليات الضيافة اليومية المتكاملة بنجاح تام وبدون أي معوقات.',
-      updatedAt_en: 'Yesterday',
-      updatedAt_ar: 'أمس',
-      lastModified: new Date(Date.now() - 24 * 3600 * 1000).toISOString()
-    },
-    {
-      id: 'PRJ-104',
-      code: 'PRJ-104',
-      name_en: 'Brand Identity & Omni-Channel Campaign',
-      name_ar: 'الهوية البصرية والحملة التسويقية متعددة القنوات',
-      department: 'Marketing & Brand',
-      manager_en: 'Noura Al-Ghamdi',
-      manager_ar: 'نورة الغامدي',
-      status: 'In Progress',
-      progress: 45,
-      dueDate: '2026-12-15',
-      latestUpdates_en: 'Brand identity assets completed; social media campaign launched across regional platforms.',
-      latestUpdates_ar: 'تم استكمال أصول الهوية البصرية وإطلاق الحملة الإعلانية عبر المنصات الإقليمية المستهدفة.',
-      updatedAt_en: 'Nov 21, 2026',
-      updatedAt_ar: '21 نوفمبر 2026',
-      lastModified: new Date('2026-11-21T09:00:00').toISOString()
-    },
-    {
-      id: 'PRJ-105',
-      code: 'PRJ-105',
-      name_en: 'Food Safety & Hygiene Compliance Audit',
-      name_ar: 'تدقيق السلامة الغذائية ومعايير الامتثال والرقابة',
-      department: 'Quality & Compliance',
-      manager_en: 'Dr. Faisal Al-Harbi',
-      manager_ar: 'د. فيصل الحربي',
-      status: 'In Progress',
-      progress: 70,
-      dueDate: '2026-12-01',
-      latestUpdates_en: 'Internal hygiene audit conducted; final ISO certification assessment scheduled for next week.',
-      latestUpdates_ar: 'تم تنفيذ التدقيق الداخلي للنظافة والسلامة؛ والتقييم النهائي لشهادة الآيزو مجدول للأسبوع القادم.',
-      updatedAt_en: 'Nov 18, 2026',
-      updatedAt_ar: '18 نوفمبر 2026',
-      lastModified: new Date('2026-11-18T14:30:00').toISOString()
-    }
-  ];
-
   // Application State
   let currentLang = 'en';
   let currentUser = null; // { id, username, fullName, role }
@@ -421,6 +328,8 @@
     kpiTotal: document.getElementById('kpiTotal'),
     kpiInProgress: document.getElementById('kpiInProgress'),
     kpiDelayed: document.getElementById('kpiDelayed'),
+    kpiOverdue: document.getElementById('kpiOverdue'),
+    countOverdue: document.getElementById('countOverdue'),
     kpiCompleted: document.getElementById('kpiCompleted'),
 
     // Filter counts
@@ -439,7 +348,6 @@
     tableBody: document.getElementById('projectsTableBody'),
     emptyState: document.getElementById('emptyState'),
     btnEmptyCreate: document.getElementById('btnEmptyCreate'),
-    btnResetData: document.getElementById('btnResetData'),
     lastSyncTime: document.getElementById('lastSyncTime'),
     sortHeaders: document.querySelectorAll('th.sortable'),
 
@@ -451,6 +359,9 @@
     projectForm: document.getElementById('projectForm'),
     editProjectId: document.getElementById('editProjectId'),
     projectCode: document.getElementById('projectCode'),
+    projectCodeAvailability: document.getElementById('projectCodeAvailability'),
+    ownerAssignGroup: document.getElementById('ownerAssignGroup'),
+    ownerUserId: document.getElementById('ownerUserId'),
     projectName: document.getElementById('projectName'),
     clientDepartmentSelect: document.getElementById('clientDepartmentSelect'),
     btnToggleAddDept: document.getElementById('btnToggleAddDept'),
@@ -584,8 +495,9 @@
 
   function mapDbProjectToModel(row) {
     return {
-      id: row.project_code || ('PRJ-' + row.id),
+      id: String(row.id),
       dbId: parseInt(row.id, 10) || 0,
+      ownerUserId: row.owner_user_id ? Number(row.owner_user_id) : null,
       code: row.project_code,
       name_en: row.project_name,
       name_ar: row.project_name,
@@ -638,6 +550,10 @@
       const authRes = await TrackerAPI.checkSession();
       currentUser = authRes.ok && authRes.success && authRes.data ? authRes.data : null;
       if (!currentUser || currentUser.role !== 'admin') usersList = [];
+      if (!currentUser) {
+        projects = [];
+        render();
+      }
       updateUserUI();
 
       // 2. Fetch live projects from MySQL (authoritative source of truth for all users)
@@ -695,7 +611,9 @@
       console.warn('Backend sync failed:', err);
       currentUser = null;
       usersList = [];
+      projects = [];
       updateUserUI();
+      render();
       updateDbStatusUI(false, 'Server unavailable');
       return false;
     }
@@ -893,32 +811,14 @@
     return status;
   }
 
-  /**
-   * Load data from LocalStorage or seed defaults
-   */
+  // Clear older browser-only project data; the server supplies the current list.
   function loadProjects() {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        projects = JSON.parse(stored);
-      } else {
-        projects = JSON.parse(JSON.stringify(DEFAULT_SAMPLE_PROJECTS));
-        saveProjects();
-      }
-    } catch (err) {
-      console.error('Error loading projects:', err);
-      projects = JSON.parse(JSON.stringify(DEFAULT_SAMPLE_PROJECTS));
-    }
+    projects = [];
+    localStorage.removeItem(STORAGE_KEY);
   }
 
   function saveProjects() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
-      updateLastSync();
-    } catch (err) {
-      console.error('Failed to save to storage:', err);
-      showToast(i18n[currentLang].toastStorageError, 'error');
-    }
+    updateLastSync();
   }
 
   function updateHeaderDate() {
@@ -1183,22 +1083,6 @@
         render();
       });
     });
-
-    // Reset Sample Data
-    if (el.btnResetData) {
-      el.btnResetData.addEventListener('click', () => {
-        const confirmMsg = currentLang === 'ar'
-          ? 'هل تريد استعادة مشاريع فرنشايز ريدي التجريبية الافتراضية؟'
-          : 'Reset tracker to default Franchise Ready sample projects?';
-
-        if (confirm(confirmMsg)) {
-          projects = JSON.parse(JSON.stringify(DEFAULT_SAMPLE_PROJECTS));
-          saveProjects();
-          render();
-          showToast(i18n[currentLang].toastSampleRestored, 'info');
-        }
-      });
-    }
 
     // Print / PDF
     if (el.btnPrint) {
@@ -1507,7 +1391,7 @@
               </svg>
             </button>
             <!-- Delete User Button -->
-            ${(isSelf || u.username.toLowerCase() === 'ibraheem01') ? '' : `
+            ${isSelf ? '' : `
               <button type="button" class="btn-action-icon btn-action-delete" data-del-user="${escapeHTML(u.username)}" title="${currentLang === 'ar' ? 'حذف المستخدم' : 'Delete User'}">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"></polyline>
@@ -1766,7 +1650,7 @@
 
     // Status Filter
     if (currentFilter !== 'all') {
-      result = result.filter(p => p.status === currentFilter);
+      result = result.filter(p => currentFilter === 'overdue' ? isProjectOverdue(p) : p.status === currentFilter);
     }
 
     // Search Filter
@@ -1825,16 +1709,35 @@
   /**
    * Update KPI Cards & Filter Counters
    */
+  function businessToday(now = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(now);
+    const value = type => parts.find(part => part.type === type).value;
+    return `${value('year')}-${value('month')}-${value('day')}`;
+  }
+
+  function isProjectOverdue(project, today = businessToday()) {
+    return !!project.dueDate && project.dueDate < today && project.status !== 'Completed';
+  }
+
+  function canEditProject(project) {
+    return !!currentUser && (currentUser.role === 'admin' || Number(project.ownerUserId) === Number(currentUser.id));
+  }
+
   function updateKPIs() {
     const total = projects.length;
     const inProgress = projects.filter(p => p.status === 'In Progress').length;
     const delayed = projects.filter(p => p.status === 'Delayed / Urgent').length;
     const completed = projects.filter(p => p.status === 'Completed').length;
+    const overdue = projects.filter(p => isProjectOverdue(p)).length;
 
     if (el.kpiTotal) el.kpiTotal.textContent = total;
     if (el.kpiInProgress) el.kpiInProgress.textContent = inProgress;
     if (el.kpiDelayed) el.kpiDelayed.textContent = delayed;
     if (el.kpiCompleted) el.kpiCompleted.textContent = completed;
+    if (el.kpiOverdue) el.kpiOverdue.textContent = overdue;
+    if (el.countOverdue) el.countOverdue.textContent = overdue;
 
     if (el.countAll) el.countAll.textContent = total;
     if (el.countInProgress) el.countInProgress.textContent = inProgress;
@@ -1861,9 +1764,6 @@
 
     if (el.emptyState) el.emptyState.style.display = 'none';
     if (el.table) el.table.style.display = 'table';
-
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
 
     items.forEach(project => {
       const tr = document.createElement('tr');
@@ -1899,7 +1799,7 @@
       }
 
       // Check if overdue
-      const isOverdue = project.dueDate && project.dueDate < todayStr && project.status !== 'Completed';
+      const isOverdue = isProjectOverdue(project);
 
       tr.innerHTML = `
         <!-- Client / Department -->
@@ -1974,18 +1874,18 @@
         <!-- Actions -->
         <td class="td-actions" data-label="${t.colActions}">
           <div class="actions-cell">
-            <button type="button" class="btn-action-icon btn-action-edit" data-id="${project.id}" title="${t.modalEditPrefix}">
+            ${canEditProject(project) ? `<button type="button" class="btn-action-icon btn-action-edit" data-id="${project.id}" title="${t.modalEditPrefix}">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
               </svg>
-            </button>
-            <button type="button" class="btn-action-icon btn-action-delete" data-id="${project.id}" title="${t.deleteModalTitle}">
+            </button>` : ''}
+            ${currentUser && currentUser.role === 'admin' ? `<button type="button" class="btn-action-icon btn-action-delete" data-id="${project.id}" title="${t.deleteModalTitle}">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 6 5 6 21 6"></polyline>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
               </svg>
-            </button>
+            </button>` : ''}
           </div>
         </td>
       `;
@@ -1998,26 +1898,43 @@
       if (btnDelete) btnDelete.addEventListener('click', () => promptDelete(project.id));
 
       const updateCell = tr.querySelector('.update-cell');
-      if (updateCell) updateCell.addEventListener('click', () => openInlineModal(project.id));
+      if (updateCell && canEditProject(project)) updateCell.addEventListener('click', () => openInlineModal(project.id));
 
       el.tableBody.appendChild(tr);
     });
   }
 
-  /**
-   * Generate Next Project Code (e.g. PRJ-106)
-   */
-  function generateNextCode() {
-    let maxNum = 100;
-    projects.forEach(p => {
-      if (p.code && p.code.startsWith('PRJ-')) {
-        const num = parseInt(p.code.replace('PRJ-', ''), 10);
-        if (!isNaN(num) && num > maxNum) {
-          maxNum = num;
-        }
-      }
+  function fillProjectCodes(currentCode = '') {
+    const taken = new Set(projects.map(project => project.code));
+    el.projectCode.innerHTML = '';
+    if (currentCode && !/^FRDY-(0[1-9]|10)$/.test(currentCode)) {
+      const legacy = new Option(`${currentCode} (legacy)`, currentCode);
+      el.projectCode.add(legacy);
+    }
+    let available = 0;
+    for (let i = 1; i <= 10; i++) {
+      const code = `FRDY-${String(i).padStart(2, '0')}`;
+      const option = new Option(code + (taken.has(code) && code !== currentCode ? ' (taken)' : ''), code);
+      option.disabled = taken.has(code) && code !== currentCode;
+      if (!option.disabled) available++;
+      el.projectCode.add(option);
+    }
+    el.projectCode.value = currentCode || [...el.projectCode.options].find(option => !option.disabled)?.value || '';
+    el.projectCodeAvailability.textContent = available ?
+      (currentLang === 'ar' ? `${available} أكواد متاحة` : `${available} codes available`) :
+      (currentLang === 'ar' ? 'جميع الأكواد العشرة مستخدمة' : 'All ten project codes are taken');
+  }
+
+  function fillOwnerChoices(project = null) {
+    if (!el.ownerAssignGroup || !el.ownerUserId) return;
+    const isAdmin = currentUser && currentUser.role === 'admin';
+    el.ownerAssignGroup.style.display = isAdmin && project ? '' : 'none';
+    if (!isAdmin || !project) return;
+    el.ownerUserId.innerHTML = '<option value="">Unassigned / غير معين</option>';
+    usersList.filter(user => user.status === 'active').forEach(user => {
+      el.ownerUserId.add(new Option(`${user.fullName} (@${user.username})`, String(user.id)));
     });
-    return `PRJ-${maxNum + 1}`;
+    el.ownerUserId.value = project.ownerUserId ? String(project.ownerUserId) : '';
   }
 
   /**
@@ -2028,7 +1945,8 @@
     const t = i18n[currentLang];
     el.editProjectId.value = '';
     el.modalTitle.textContent = t.modalAddTitle;
-    el.projectCode.value = generateNextCode();
+    fillProjectCodes();
+    fillOwnerChoices();
     el.projectName.value = '';
 
     // Reset departments dropdown and hide quick-add box
@@ -2039,9 +1957,7 @@
     el.projectStatus.value = 'In Progress';
 
     // Default due date: 3 weeks from now
-    const future = new Date();
-    future.setDate(future.getDate() + 21);
-    el.dueDate.value = future.toISOString().split('T')[0];
+    el.dueDate.value = businessToday(new Date(Date.now() + 21 * 86400000));
 
     el.progressRange.value = 0;
     el.progressValBadge.textContent = '0%';
@@ -2056,13 +1972,14 @@
    */
   function openEditModal(projectId) {
     const project = projects.find(p => p.id === projectId);
-    if (!project) return;
+    if (!project || !canEditProject(project)) return;
 
     clearErrors();
     const t = i18n[currentLang];
     el.editProjectId.value = project.id;
     el.modalTitle.textContent = `${t.modalEditPrefix}: ${project.code}`;
-    el.projectCode.value = project.code || '';
+    fillProjectCodes(project.code || '');
+    fillOwnerChoices(project);
     el.projectName.value = getProjectField(project, 'name');
 
     // Update departments dropdown with existing project department
@@ -2169,6 +2086,13 @@
         }
 
         if (res && res.success) {
+          if (editId && currentUser.role === 'admin' && el.ownerUserId.value && Number(el.ownerUserId.value) !== Number(existing.ownerUserId)) {
+            const assigned = await TrackerAPI.assignProjectOwner(existing.dbId, Number(el.ownerUserId.value));
+            if (!assigned.success) {
+              showToast(assigned.message || 'Owner assignment failed', 'error');
+              return;
+            }
+          }
           closeProjectModal();
           await syncWithBackend(true);
           showToast(`${editId ? t.toastProjectUpdated : t.toastProjectAdded} (${code})`, 'success');
@@ -2183,7 +2107,7 @@
           return;
         }
       } catch (err) {
-        console.warn('API save project fallback to local:', err);
+        console.warn('API project save failed:', err);
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
@@ -2192,57 +2116,7 @@
       }
     }
 
-    // Fallback: LocalStorage persistence (Offline / file:// mode)
-    if (editId) {
-      const idx = projects.findIndex(p => p.id === editId);
-      if (idx !== -1) {
-        const updatePayload = {
-          ...projects[idx],
-          id: code,
-          code,
-          name_en: name,
-          name_ar: name,
-          department,
-          manager_en: manager,
-          manager_ar: manager,
-          status,
-          dueDate,
-          progress,
-          latestUpdates_en: updates,
-          latestUpdates_ar: updates,
-          updatedAt_en: 'Just now',
-          updatedAt_ar: 'الآن',
-          lastModified: new Date().toISOString()
-        };
-
-        projects[idx] = updatePayload;
-        showToast(`${t.toastProjectUpdated} (${code})`, 'success');
-      }
-    } else {
-      const newProject = {
-        id: code,
-        code,
-        name_en: name,
-        name_ar: name,
-        department,
-        manager_en: manager,
-        manager_ar: manager,
-        status,
-        dueDate,
-        progress,
-        latestUpdates_en: updates,
-        latestUpdates_ar: updates,
-        updatedAt_en: 'Just now',
-        updatedAt_ar: 'الآن',
-        lastModified: new Date().toISOString()
-      };
-      projects.unshift(newProject);
-      showToast(`${t.toastProjectAdded} (${code})`, 'success');
-    }
-
-    saveProjects();
-    closeProjectModal();
-    render();
+    showToast(currentLang === 'ar' ? 'تعذر الاتصال بالخادم. لم يتم حفظ المشروع.' : 'Server unavailable. Project was not saved.', 'error');
   }
 
   function showFieldError(elementId, message) {
@@ -2260,7 +2134,7 @@
    */
   function openInlineModal(projectId) {
     const project = projects.find(p => p.id === projectId);
-    if (!project) return;
+    if (!project || !canEditProject(project)) return;
 
     const pName = getProjectField(project, 'name');
     const pDept = getProjectField(project, 'department');
@@ -2311,20 +2185,11 @@
           return;
         }
       } catch (err) {
-        console.warn('API quickUpdate fallback to local:', err);
+        console.warn('API quick update failed:', err);
       }
     }
 
-    // Offline fallback
-    project.latestUpdates_en = text;
-    project.latestUpdates_ar = text;
-    project.updatedAt_en = 'Just now';
-    project.updatedAt_ar = 'الآن';
-    project.lastModified = new Date().toISOString();
-    saveProjects();
-    render();
-    showToast(i18n[currentLang].toastUpdateSaved, 'success');
-    closeInlineModal();
+    showToast(currentLang === 'ar' ? 'تعذر الاتصال بالخادم. لم يتم حفظ التحديث.' : 'Server unavailable. Update was not saved.', 'error');
   }
 
   /**
@@ -2332,7 +2197,7 @@
    */
   function promptDelete(projectId) {
     const project = projects.find(p => p.id === projectId);
-    if (!project) return;
+    if (!project || !currentUser || currentUser.role !== 'admin') return;
 
     deleteTargetId = projectId;
     const pName = getProjectField(project, 'name');
@@ -2367,21 +2232,22 @@
           return;
         }
       } catch (err) {
-        console.warn('API delete fallback to local:', err);
+        console.warn('API project deletion failed:', err);
       }
     }
 
-    projects = projects.filter(p => p.id !== deleteTargetId);
-    saveProjects();
-    render();
+    showToast(currentLang === 'ar' ? 'تعذر الاتصال بالخادم. لم يتم الحذف.' : 'Server unavailable. Project was not deleted.', 'error');
     closeDeleteModal();
-    showToast(`${code} ${i18n[currentLang].toastProjectDeleted}`, 'info');
   }
 
   /**
    * Export to CSV (Bilingual Support)
    */
   function exportToCSV() {
+    if (!currentUser) {
+      showToast('Sign in before exporting projects.', 'error');
+      return;
+    }
     if (projects.length === 0) {
       showToast(currentLang === 'ar' ? 'لا توجد بيانات للتصدير' : 'No project data to export', 'error');
       return;

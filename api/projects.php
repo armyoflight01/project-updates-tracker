@@ -65,6 +65,7 @@ function findProjectByIdOrCode(PDO $pdo, $id, $code = '', $originalCode = '') {
 
 try {
     $pdo = getDbConnection();
+    $actor = requireAuth();
 
     // ----------------------------------------------------
     // GET - Retrieve Projects (with optional filters)
@@ -121,8 +122,12 @@ try {
         ");
         $kpi = $kpiStmt->fetch();
 
+        $takenCodes = array_values(array_filter(array_column($projects, 'project_code'), static function ($code) {
+            return preg_match('/^FRDY-(0[1-9]|10)$/', $code);
+        }));
         jsonResponse(true, 'Projects retrieved successfully', [
             'projects' => $projects,
+            'takenCodes' => $takenCodes,
             'kpis' => [
                 'total'      => (int)($kpi['total_count'] ?? 0),
                 'inProgress' => (int)($kpi['in_progress_count'] ?? 0),
@@ -146,11 +151,14 @@ try {
         $progress     = (int)($body['progress'] ?? 0);
         $dueDate      = trim($body['due_date'] ?? $body['dueDate'] ?? '');
         $latestUpdate = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
-        $currentUser  = $_SESSION['user_username'] ?? ($body['created_by'] ?? 'ibraheem01');
+        $currentUser  = $actor['username'];
 
         // Validation
         if (empty($code) || empty($name) || empty($department) || empty($manager) || empty($dueDate) || empty($latestUpdate)) {
             jsonResponse(false, 'Please fill in all required fields.', null, 400);
+        }
+        if (!preg_match('/^FRDY-(0[1-9]|10)$/', $code)) {
+            jsonResponse(false, 'Choose a project code from FRDY-01 through FRDY-10.', null, 400);
         }
 
         $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed'];
@@ -172,10 +180,10 @@ try {
 
         $stmt = $pdo->prepare("
             INSERT INTO `projects` 
-            (`project_code`, `project_name`, `client_department`, `project_manager`, `status`, `progress`, `due_date`, `latest_updates`, `created_by`) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (`project_code`, `project_name`, `client_department`, `project_manager`, `status`, `progress`, `due_date`, `latest_updates`, `created_by`, `owner_user_id`)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
-        $stmt->execute([$code, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser]);
+        $stmt->execute([$code, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser, $actor['id']]);
         $newId = (int)$pdo->lastInsertId();
 
         // Record in project_updates history
@@ -214,17 +222,23 @@ try {
         $progress     = (int)($body['progress'] ?? 0);
         $dueDate      = trim($body['due_date'] ?? $body['dueDate'] ?? '');
         $latestUpdate = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
-        $currentUser  = $_SESSION['user_username'] ?? 'ibraheem01';
+        $currentUser  = $actor['username'];
 
         $existing = findProjectByIdOrCode($pdo, $rawId, $code, $originalCode);
 
         if (!$existing) {
             jsonResponse(false, 'Project not found in database.', null, 404);
         }
+        if ($actor['role'] !== 'admin' && (int)$existing['owner_user_id'] !== (int)$actor['id']) {
+            jsonResponse(false, 'Only the assigned owner can edit this project.', null, 403);
+        }
 
         $id = (int)$existing['id'];
 
         if (empty($code)) $code = $existing['project_code'];
+        if ($code !== $existing['project_code'] && !preg_match('/^FRDY-(0[1-9]|10)$/', $code)) {
+            jsonResponse(false, 'Choose a project code from FRDY-01 through FRDY-10.', null, 400);
+        }
         if (empty($name)) $name = $existing['project_name'];
         if (empty($department)) $department = $existing['client_department'];
         if (empty($manager)) $manager = $existing['project_manager'];
@@ -287,12 +301,15 @@ try {
         $updateText   = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
         $status       = isset($body['status']) ? trim($body['status']) : null;
         $progress     = isset($body['progress']) ? (int)$body['progress'] : null;
-        $currentUser  = $_SESSION['user_username'] ?? 'ibraheem01';
+        $currentUser  = $actor['username'];
 
         $existing = findProjectByIdOrCode($pdo, $rawId, $projectCode);
 
         if (!$existing) {
             jsonResponse(false, 'Project not found in database.', null, 404);
+        }
+        if ($actor['role'] !== 'admin' && (int)$existing['owner_user_id'] !== (int)$actor['id']) {
+            jsonResponse(false, 'Only the assigned owner can edit this project.', null, 403);
         }
 
         $id = (int)$existing['id'];
@@ -327,14 +344,31 @@ try {
         ]);
     }
 
+    // Admin review/assignment of legacy projects. Never infer from display names.
+    if ($method === 'POST' && $action === 'assign_owner') {
+        if ($actor['role'] !== 'admin') jsonResponse(false, 'Administrator privileges required.', null, 403);
+        $body = getRequestBody();
+        $id = (int)($body['id'] ?? 0);
+        $ownerId = (int)($body['owner_user_id'] ?? 0);
+        $check = $pdo->prepare("SELECT `id` FROM `users` WHERE `id` = ? AND `status` = 'active'");
+        $check->execute([$ownerId]);
+        if ($id < 1 || !$check->fetch()) jsonResponse(false, 'Select an active account and a project.', null, 400);
+        $stmt = $pdo->prepare("UPDATE `projects` SET `owner_user_id` = ? WHERE `id` = ?");
+        $stmt->execute([$ownerId, $id]);
+        if (!$stmt->rowCount()) jsonResponse(false, 'Project not found or already assigned.', null, 404);
+        logAudit('PROJECT_OWNER_ASSIGNED', "Assigned project ID {$id} to user ID {$ownerId}", $actor['id'], $actor['username']);
+        jsonResponse(true, 'Project owner assigned.');
+    }
+
     // ----------------------------------------------------
     // POST / Action: delete - Delete Project
     // ----------------------------------------------------
     if ($method === 'POST' && $action === 'delete') {
+        if ($actor['role'] !== 'admin') jsonResponse(false, 'Administrator privileges required.', null, 403);
         $body = getRequestBody();
         $rawId       = $body['id'] ?? 0;
         $projectCode = trim($body['project_code'] ?? $body['projectCode'] ?? '');
-        $currentUser = $_SESSION['user_username'] ?? 'ibraheem01';
+        $currentUser = $actor['username'];
 
         $existing = findProjectByIdOrCode($pdo, $rawId, $projectCode);
 
@@ -353,6 +387,11 @@ try {
 
     jsonResponse(false, 'Invalid request action or method.', null, 400);
 
+} catch (PDOException $e) {
+    if ($e->getCode() === '23000') jsonResponse(false, 'Project code is already taken. Refresh available codes and try another.', null, 409);
+    error_log('Projects database error: ' . $e->getCode());
+    jsonResponse(false, 'Database operation failed.', null, 500);
 } catch (Exception $e) {
-    jsonResponse(false, 'Server Error: ' . $e->getMessage(), null, 500);
+    error_log('Projects API error: ' . $e->getMessage());
+    jsonResponse(false, 'Server operation failed.', null, 500);
 }

@@ -23,21 +23,21 @@ try {
     $pdo = getDbConnection();
 
     // ----------------------------------------------------
-    // GET ?action=check - Verify current logged-in session or token
+    // GET ?action=check - Verify current logged-in session
     // ----------------------------------------------------
     if ($method === 'GET' && $action === 'check') {
         $authUser = getAuthenticatedUser();
         if ($authUser) {
-            $authUser['token'] = generateAuthToken($authUser);
             jsonResponse(true, 'Authenticated', $authUser);
         }
         jsonResponse(false, 'Not authenticated', null, 200);
     }
 
     // ----------------------------------------------------
-    // GET/POST ?action=unlock - Clear any failed login throttle
+    // POST ?action=unlock - Admin-only failed-login throttle reset
     // ----------------------------------------------------
-    if ($action === 'unlock') {
+    if ($method === 'POST' && $action === 'unlock') {
+        requireAdmin();
         resetAllFailedLogins();
         jsonResponse(true, 'Login attempts counter has been cleared. You can sign in now.');
     }
@@ -53,29 +53,26 @@ try {
         if (empty($username) || empty($password)) {
             jsonResponse(false, 'Please provide both username and password.', null, 400);
         }
+        if (isRetiredSeedPassword($password)) {
+            jsonResponse(false, 'This published password has been retired. Ask an administrator to rotate the account.', null, 401);
+        }
 
-        // 1. Check Brute-Force Rate Limiting (bypassed on localhost and for admin)
+        // 1. Check brute-force rate limiting
         if (!checkBruteForce($username)) {
             logAudit('LOGIN_LOCKED', "Brute force lock triggered for: $username");
             jsonResponse(false, 'Too many failed login attempts. Please wait 10 minutes before trying again.', null, 429);
         }
 
         // 2. Fetch User by Username (Case-insensitive)
-        $stmt = $pdo->prepare("SELECT `id`, `username`, `password`, `full_name`, `email`, `role`, `status` FROM `users` WHERE LOWER(`username`) = LOWER(?)");
+        $stmt = $pdo->prepare("SELECT `id`, `username`, `password`, `full_name`, `email`, `role`, `status`, `auth_version` FROM `users` WHERE LOWER(`username`) = LOWER(?)");
         $stmt->execute([$username]);
         $user = $stmt->fetch();
 
-        // 3. Verify Password (supports BCRYPT and fallback plain-text with auto-upgrade)
+        // 3. Verify a password hash. Plaintext legacy passwords require an admin reset.
         $passwordMatches = false;
         if ($user && ($user['status'] === 'active' || empty($user['status']))) {
             if (password_verify($password, $user['password'])) {
                 $passwordMatches = true;
-            } elseif ($password === $user['password']) {
-                $passwordMatches = true;
-                // Upgrade plain-text password to secure BCRYPT immediately
-                $newHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 10]);
-                $updHash = $pdo->prepare("UPDATE `users` SET `password` = ? WHERE `id` = ?");
-                $updHash->execute([$newHash, $user['id']]);
             }
         }
 
@@ -85,7 +82,7 @@ try {
 
             // Safely regenerate session ID
             if (session_status() === PHP_SESSION_ACTIVE) {
-                @session_regenerate_id(false);
+                session_regenerate_id(true);
             }
 
             // Populate session
@@ -93,6 +90,7 @@ try {
             $_SESSION['user_username'] = $user['username'];
             $_SESSION['user_fullname'] = $user['full_name'];
             $_SESSION['user_role']     = $user['role']; // 'admin' or 'user'
+            $_SESSION['auth_version']  = (int)$user['auth_version'];
             $_SESSION['logged_in_at']  = time();
 
             // Update last_login in database
@@ -109,8 +107,6 @@ try {
                 'email'    => $user['email'],
                 'role'     => $user['role']
             ];
-            $userData['token'] = generateAuthToken($userData);
-
             jsonResponse(true, 'Sign in successful. Welcome!', $userData);
         } else {
             // Record failure for throttling
@@ -144,10 +140,11 @@ try {
     // POST ?action=change_password - Change credentials
     // ----------------------------------------------------
     if ($method === 'POST' && $action === 'change_password') {
+        $account = requireAuth();
         $body = getRequestBody();
         $oldPassword = $body['oldPassword'] ?? '';
         $newPassword = $body['newPassword'] ?? '';
-        $currentUsername = trim($body['currentUsername'] ?? $_SESSION['user_username'] ?? '');
+        $currentUsername = $account['username'];
 
         if (empty($currentUsername)) {
             jsonResponse(false, 'Unable to identify user account. Please sign in again.', null, 401);
@@ -156,19 +153,20 @@ try {
         if (empty($newPassword) || strlen($newPassword) < 6) {
             jsonResponse(false, 'New password must be at least 6 characters long.', null, 400);
         }
+        if (isRetiredSeedPassword($newPassword)) jsonResponse(false, 'Choose a different password.', null, 400);
 
         // Fetch user from DB
-        $stmt = $pdo->prepare("SELECT `id`, `username`, `password`, `full_name`, `role` FROM `users` WHERE LOWER(`username`) = LOWER(?)");
-        $stmt->execute([$currentUsername]);
+        $stmt = $pdo->prepare("SELECT `id`, `username`, `password`, `full_name`, `role`, `auth_version` FROM `users` WHERE `id` = ?");
+        $stmt->execute([$account['id']]);
         $targetUser = $stmt->fetch();
 
         if (!$targetUser) {
             jsonResponse(false, 'User not found in system database.', null, 404);
         }
 
-        // Verify current password (supports BCRYPT and fallback plain-text)
+        // Verify current password against its hash.
         $dbPass = $targetUser['password'];
-        $oldMatches = (password_verify($oldPassword, $dbPass) || $oldPassword === $dbPass);
+        $oldMatches = password_verify($oldPassword, $dbPass);
 
         if (!$oldMatches) {
             jsonResponse(false, 'Current password is incorrect.', null, 400);
@@ -195,7 +193,7 @@ try {
 
         $updateStmt = $pdo->prepare("
             UPDATE `users` 
-            SET `password` = ?, `username` = ?, `full_name` = ? 
+            SET `password` = ?, `username` = ?, `full_name` = ?, `auth_version` = `auth_version` + 1
             WHERE `id` = ?
         ");
         $updateStmt->execute([$newHash, $newUsername, $newFullName, $targetUser['id']]);
@@ -205,6 +203,7 @@ try {
         $_SESSION['user_username'] = $newUsername;
         $_SESSION['user_fullname'] = $newFullName;
         $_SESSION['user_role']     = $targetUser['role'];
+        $_SESSION['auth_version']  = (int)$targetUser['auth_version'] + 1;
 
         logAudit('PASSWORD_CHANGED', "User '{$targetUser['username']}' updated credentials. New username: '{$newUsername}'.");
 
@@ -214,13 +213,11 @@ try {
             'fullName' => $newFullName,
             'role'     => $targetUser['role']
         ];
-        $updatedUser['token'] = generateAuthToken($updatedUser);
-
         jsonResponse(true, 'Password and credentials updated successfully! Old password is now disabled.', $updatedUser);
     }
 
     jsonResponse(false, 'Invalid request action or method.', null, 400);
 
 } catch (Exception $e) {
-    jsonResponse(false, 'Server Error: ' . $e->getMessage(), null, 500);
+    jsonResponse(false, APP_ENV === 'production' ? 'Server error.' : 'Server Error: ' . $e->getMessage(), null, 500);
 }

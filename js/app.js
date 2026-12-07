@@ -1,7 +1,7 @@
 /**
  * Franchise Ready (فرنشايز ريدي السعودية) - Executive Tracker Controller
- * Fully Bilingual: English (LTR) & Arabic (RTL) with LocalStorage persistence,
- * User Authentication (Admin & User roles with default credentials: ibraheem01 / 123456789),
+ * Fully Bilingual: English (LTR) & Arabic (RTL),
+ * Server-Verified Authentication & Role-Based Access Control (Admin & User),
  * Dynamic Client / Department Selection and Creation,
  * Responsive UI (Mobile, Tablet, Desktop), Print/PDF, CSV Export, and Search/Filters.
  */
@@ -16,25 +16,8 @@
   const SESSION_STORAGE_KEY = 'franchise_ready_auth_session';
   const DEPTS_STORAGE_KEY = 'franchise_ready_departments_v2';
 
-  // Default Users (Admin: ibraheem01 / 123456789)
-  const DEFAULT_USERS = [
-    {
-      id: 'u_1',
-      username: 'ibraheem01',
-      password: '123456789',
-      fullName: 'Ibraheem (Admin)',
-      role: 'admin',
-      createdAt: '2026-11-20'
-    },
-    {
-      id: 'u_2',
-      username: 'user01',
-      password: 'user123',
-      fullName: 'Operations User',
-      role: 'user',
-      createdAt: '2026-11-22'
-    }
-  ];
+  // No hardcoded plaintext passwords in frontend code
+  const DEFAULT_USERS = [];
 
   // Default Departments
   const DEFAULT_DEPARTMENTS = [
@@ -60,11 +43,13 @@
       kpiTotal: 'TOTAL PROJECTS',
       kpiInProgress: 'IN PROGRESS',
       kpiDelayed: 'DELAYED / URGENT',
+      kpiOverdue: 'OVERDUE',
       kpiCompleted: 'COMPLETED',
       searchPlaceholder: 'Search project name, department, manager, or updates...',
       filterAll: 'All Projects',
       filterInProgress: 'In Progress',
       filterDelayed: 'Delayed / Urgent',
+      filterOverdue: 'Overdue',
       filterCompleted: 'Completed',
       colDept: 'CLIENT / DEPARTMENT',
       colManager: 'PROJECT MANAGER',
@@ -117,9 +102,11 @@
       quickEditHint: '✎ Quick Edit',
       progressText: 'Progress',
       menuManageUsers: 'Manage Users',
+      menuDownloadBackup: 'Download DB Backup',
       menuChangePassword: 'Change Password',
       menuStandaloneLogin: 'Login Page',
-      menuDatabaseSetup: 'Database Setup & Diagnostics',
+      viewOnlyLabel: 'View Only',
+      overdueLabel: 'Overdue',
       linkOpenLoginPage: 'Open Dedicated Login Page →',
       menuLogout: 'Sign Out',
       modalLoginTitle: 'Executive Portal Sign In',
@@ -190,11 +177,13 @@
       kpiTotal: 'إجمالي المشاريع',
       kpiInProgress: 'قيد التنفيذ',
       kpiDelayed: 'متأخر / عاجل',
+      kpiOverdue: 'متجاوز الموعد',
       kpiCompleted: 'مكتمل',
       searchPlaceholder: 'البحث عن اسم المشروع، القسم، المدير، أو التحديثات...',
       filterAll: 'جميع المشاريع',
       filterInProgress: 'قيد التنفيذ',
       filterDelayed: 'متأخر / عاجل',
+      filterOverdue: 'متجاوز الموعد',
       filterCompleted: 'مكتمل',
       colDept: 'العميل / القسم',
       colManager: 'مدير المشروع',
@@ -247,9 +236,11 @@
       quickEditHint: '✎ تعديل سريع',
       progressText: 'الإنجاز',
       menuManageUsers: 'إدارة المستخدمين',
+      menuDownloadBackup: 'تحميل نسخة احتياطية (SQL)',
       menuChangePassword: 'تغيير كلمة المرور',
       menuStandaloneLogin: 'صفحة تسجيل الدخول',
-      menuDatabaseSetup: 'إعداد قاعدة البيانات والتشخيص',
+      viewOnlyLabel: 'عرض فقط',
+      overdueLabel: 'متجاوز الموعد',
       linkOpenLoginPage: 'فتح صفحة تسجيل الدخول المستقلة ←',
       menuLogout: 'تسجيل الخروج',
       modalLoginTitle: 'تسجيل الدخول إلى البوابة التنفيذية',
@@ -434,6 +425,7 @@
     dropdownUserFullName: document.getElementById('dropdownUserFullName'),
     dropdownUserRole: document.getElementById('dropdownUserRole'),
     btnOpenUserManagement: document.getElementById('btnOpenUserManagement'),
+    btnDownloadBackup: document.getElementById('btnDownloadBackup'),
     btnOpenChangePassword: document.getElementById('btnOpenChangePassword'),
     btnLogout: document.getElementById('btnLogout'),
 
@@ -441,12 +433,14 @@
     kpiTotal: document.getElementById('kpiTotal'),
     kpiInProgress: document.getElementById('kpiInProgress'),
     kpiDelayed: document.getElementById('kpiDelayed'),
+    kpiOverdue: document.getElementById('kpiOverdue'),
     kpiCompleted: document.getElementById('kpiCompleted'),
 
     // Filter counts
     countAll: document.getElementById('countAll'),
     countInProgress: document.getElementById('countInProgress'),
     countDelayed: document.getElementById('countDelayed'),
+    countOverdue: document.getElementById('countOverdue'),
     countCompleted: document.getElementById('countCompleted'),
 
     // Search & Filters
@@ -459,7 +453,6 @@
     tableBody: document.getElementById('projectsTableBody'),
     emptyState: document.getElementById('emptyState'),
     btnEmptyCreate: document.getElementById('btnEmptyCreate'),
-    btnResetData: document.getElementById('btnResetData'),
     lastSyncTime: document.getElementById('lastSyncTime'),
     sortHeaders: document.querySelectorAll('th.sortable'),
 
@@ -602,6 +595,38 @@
     return String(timestamp).substring(0, 16);
   }
 
+  function getTodayLocalDateStr() {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function isProjectOverdue(project) {
+    if (!project || !project.dueDate || project.status === 'Completed') return false;
+    return String(project.dueDate).substring(0, 10) < getTodayLocalDateStr();
+  }
+
+  function canEditProject(project) {
+    if (!currentUser || !project) return false;
+    if (currentUser.role === 'admin') return true;
+    if (typeof project.canEdit === 'boolean') return project.canEdit;
+
+    const uname = (currentUser.username || '').trim().toLowerCase();
+    const fullName = (currentUser.fullName || '').trim().toLowerCase();
+    const createdBy = (project.createdBy || '').trim().toLowerCase();
+    const mgr = (getProjectField(project, 'manager') || '').trim().toLowerCase();
+
+    if (uname && (createdBy === uname || mgr === uname)) return true;
+    if (fullName && mgr === fullName) return true;
+    return false;
+  }
+
+  function canDeleteProject() {
+    return !!(currentUser && currentUser.role === 'admin');
+  }
+
   function mapDbProjectToModel(row) {
     return {
       id: row.project_code || ('PRJ-' + row.id),
@@ -617,6 +642,9 @@
       dueDate: row.due_date,
       latestUpdates_en: row.latest_updates,
       latestUpdates_ar: row.latest_updates,
+      createdBy: row.created_by || '',
+      canEdit: typeof row.can_edit === 'boolean' ? row.can_edit : undefined,
+      canDelete: typeof row.can_delete === 'boolean' ? row.can_delete : undefined,
       updatedAt_en: formatRelativeTime(row.updated_at, 'en'),
       updatedAt_ar: formatRelativeTime(row.updated_at, 'ar'),
       lastModified: row.updated_at || new Date().toISOString()
@@ -819,7 +847,7 @@
       usersList = JSON.parse(JSON.stringify(DEFAULT_USERS));
     }
 
-    // Load active session or default to admin (ibraheem01)
+    // Load cached active session (verified against server on init)
     try {
       const session = localStorage.getItem(SESSION_STORAGE_KEY);
       if (session) {
@@ -899,9 +927,12 @@
       ? (currentLang === 'ar' ? 'مسؤول النظام (تحكم كامل)' : 'System Administrator')
       : (currentLang === 'ar' ? 'مستخدم عادي' : 'Standard User');
 
-    // Only Admin can view User Management
+    // Only Admin can view User Management and Download Backups
     if (el.btnOpenUserManagement) {
       el.btnOpenUserManagement.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
+    }
+    if (el.btnDownloadBackup) {
+      el.btnDownloadBackup.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
     }
     if (el.btnOpenChangePassword) {
       el.btnOpenChangePassword.style.display = 'flex';
@@ -1085,6 +1116,24 @@
       });
     }
 
+    // Download Database Backup (Admin Only)
+    if (el.btnDownloadBackup) {
+      el.btnDownloadBackup.addEventListener('click', async () => {
+        el.userDropdownMenu.style.display = 'none';
+        if (!currentUser || currentUser.role !== 'admin') {
+          showToast(currentLang === 'ar' ? 'صلاحية المسؤول مطلوبة' : 'Administrator privilege required', 'error');
+          return;
+        }
+        showToast(currentLang === 'ar' ? 'جاري تجهيز النسخة الاحتياطية...' : 'Generating SQL database backup...', 'info');
+        const res = await TrackerAPI.downloadBackup();
+        if (res && res.success) {
+          showToast(currentLang === 'ar' ? `تم تحميل النسخة الاحتياطية: ${res.filename}` : `Backup downloaded: ${res.filename}`, 'success');
+        } else {
+          showToast((res && res.message) || 'Backup failed', 'error');
+        }
+      });
+    }
+
     // Open Change Password Modal
     if (el.btnOpenChangePassword) {
       el.btnOpenChangePassword.addEventListener('click', () => {
@@ -1262,22 +1311,6 @@
         render();
       });
     });
-
-    // Reset Sample Data
-    if (el.btnResetData) {
-      el.btnResetData.addEventListener('click', () => {
-        const confirmMsg = currentLang === 'ar'
-          ? 'هل تريد استعادة مشاريع فرنشايز ريدي التجريبية الافتراضية؟'
-          : 'Reset tracker to default Franchise Ready sample projects?';
-
-        if (confirm(confirmMsg)) {
-          projects = JSON.parse(JSON.stringify(DEFAULT_SAMPLE_PROJECTS));
-          saveProjects();
-          render();
-          showToast(i18n[currentLang].toastSampleRestored, 'info');
-        }
-      });
-    }
 
     // Print / PDF
     if (el.btnPrint) {
@@ -1480,8 +1513,8 @@
       return;
     }
 
-    if (newPass.length < 6) {
-      showFieldError('errNewPassword', currentLang === 'ar' ? 'يجب أن لا تقل كلمة المرور عن 6 خانات' : 'Password must be at least 6 characters');
+    if (newPass.length < 8) {
+      showFieldError('errNewPassword', currentLang === 'ar' ? 'يجب أن لا تقل كلمة المرور عن 8 خانات' : 'Password must be at least 8 characters');
       return;
     }
 
@@ -1743,8 +1776,8 @@
       return;
     }
 
-    if (password && password.length < 6) {
-      showFieldError('errEditUserPassword', currentLang === 'ar' ? 'كلمة المرور يجب أن لا تقل عن 6 خانات' : 'Password must be at least 6 characters');
+    if (password && password.length < 8) {
+      showFieldError('errEditUserPassword', currentLang === 'ar' ? 'كلمة المرور يجب أن لا تقل عن 8 خانات' : 'Password must be at least 8 characters');
       return;
     }
 
@@ -1842,8 +1875,8 @@
       return;
     }
 
-    if (password.length < 6) {
-      showFieldError('errNewUserPassword', currentLang === 'ar' ? 'كلمة المرور يجب أن لا تقل عن 6 خانات' : 'Password must be at least 6 characters');
+    if (password.length < 8) {
+      showFieldError('errNewUserPassword', currentLang === 'ar' ? 'كلمة المرور يجب أن لا تقل عن 8 خانات' : 'Password must be at least 8 characters');
       return;
     }
 
@@ -1921,8 +1954,10 @@
   function getProcessedProjects() {
     let result = [...projects];
 
-    // Status Filter
-    if (currentFilter !== 'all') {
+    // Status / Overdue Filter
+    if (currentFilter === 'overdue') {
+      result = result.filter(isProjectOverdue);
+    } else if (currentFilter !== 'all') {
       result = result.filter(p => p.status === currentFilter);
     }
 
@@ -1986,16 +2021,19 @@
     const total = projects.length;
     const inProgress = projects.filter(p => p.status === 'In Progress').length;
     const delayed = projects.filter(p => p.status === 'Delayed / Urgent').length;
+    const overdue = projects.filter(isProjectOverdue).length;
     const completed = projects.filter(p => p.status === 'Completed').length;
 
     if (el.kpiTotal) el.kpiTotal.textContent = total;
     if (el.kpiInProgress) el.kpiInProgress.textContent = inProgress;
     if (el.kpiDelayed) el.kpiDelayed.textContent = delayed;
+    if (el.kpiOverdue) el.kpiOverdue.textContent = overdue;
     if (el.kpiCompleted) el.kpiCompleted.textContent = completed;
 
     if (el.countAll) el.countAll.textContent = total;
     if (el.countInProgress) el.countInProgress.textContent = inProgress;
     if (el.countDelayed) el.countDelayed.textContent = delayed;
+    if (el.countOverdue) el.countOverdue.textContent = overdue;
     if (el.countCompleted) el.countCompleted.textContent = completed;
   }
 
@@ -2055,8 +2093,14 @@
         fillClass = 'fill-completed';
       }
 
-      // Check if overdue
-      const isOverdue = project.dueDate && project.dueDate < todayStr && project.status !== 'Completed';
+      // Check if overdue (local date accurate) & compute permissions
+      const isOverdue = isProjectOverdue(project);
+      const allowEdit = canEditProject(project);
+      const allowDelete = canDeleteProject();
+
+      if (isOverdue && !isDelayed) {
+        tr.classList.add('row-delayed-urgent');
+      }
 
       tr.innerHTML = `
         <!-- Client / Department -->
@@ -2104,13 +2148,13 @@
           </div>
         </td>
 
-        <!-- Latest Updates (Click directly to edit inline) -->
+        <!-- Latest Updates (Editable only by Admin or Project Owner) -->
         <td data-label="${t.colUpdates}">
-          <div class="update-cell" data-id="${project.id}" title="${t.inlineEditHint}">
+          <div class="update-cell ${allowEdit ? '' : 'update-cell-readonly'}" data-id="${project.id}" title="${allowEdit ? t.inlineEditHint : ''}">
             <div class="update-text">${escapeHTML(pUpdates || (currentLang === 'ar' ? 'لم يتم تسجيل أي تحديث بعد.' : 'No operational update logged yet.'))}</div>
             <div class="update-meta">
               <span>🕒 ${t.updatedPrefix}: ${escapeHTML(pUpdatedTime)}</span>
-              <span class="update-edit-hint">${t.quickEditHint}</span>
+              ${allowEdit ? `<span class="update-edit-hint">${t.quickEditHint}</span>` : ''}
             </div>
           </div>
         </td>
@@ -2126,36 +2170,40 @@
             </svg>
             <span>${escapeHTML(project.dueDate || 'N/A')}</span>
           </div>
+          ${isOverdue ? `<span class="overdue-badge">${escapeHTML(t.overdueLabel)}</span>` : ''}
         </td>
 
-        <!-- Actions -->
+        <!-- Actions (RBAC: Owner/Admin Edit, Admin-Only Delete) -->
         <td class="td-actions" data-label="${t.colActions}">
           <div class="actions-cell">
+            ${allowEdit ? `
             <button type="button" class="btn-action-icon btn-action-edit" data-id="${project.id}" title="${t.modalEditPrefix}">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
               </svg>
-            </button>
+            </button>` : ''}
+            ${allowDelete ? `
             <button type="button" class="btn-action-icon btn-action-delete" data-id="${project.id}" title="${t.deleteModalTitle}">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 6 5 6 21 6"></polyline>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
               </svg>
-            </button>
+            </button>` : ''}
+            ${(!allowEdit && !allowDelete) ? `<span class="view-only-pill">${escapeHTML(t.viewOnlyLabel)}</span>` : ''}
           </div>
         </td>
       `;
 
-      // Event delegation
+      // Event delegation (enforcing RBAC)
       const btnEdit = tr.querySelector('.btn-action-edit');
-      if (btnEdit) btnEdit.addEventListener('click', () => openEditModal(project.id));
+      if (btnEdit && allowEdit) btnEdit.addEventListener('click', () => openEditModal(project.id));
 
       const btnDelete = tr.querySelector('.btn-action-delete');
-      if (btnDelete) btnDelete.addEventListener('click', () => promptDelete(project.id));
+      if (btnDelete && allowDelete) btnDelete.addEventListener('click', () => promptDelete(project.id));
 
       const updateCell = tr.querySelector('.update-cell');
-      if (updateCell) updateCell.addEventListener('click', () => openInlineModal(project.id));
+      if (updateCell && allowEdit) updateCell.addEventListener('click', () => openInlineModal(project.id));
 
       el.tableBody.appendChild(tr);
     });
@@ -2214,6 +2262,10 @@
   function openEditModal(projectId) {
     const project = projects.find(p => p.id === projectId);
     if (!project) return;
+    if (!canEditProject(project)) {
+      showToast(currentLang === 'ar' ? 'يمكنك تعديل مشاريعك فقط' : 'You can only edit projects assigned to or created by you.', 'error');
+      return;
+    }
 
     clearErrors();
     const t = i18n[currentLang];
@@ -2418,6 +2470,10 @@
   function openInlineModal(projectId) {
     const project = projects.find(p => p.id === projectId);
     if (!project) return;
+    if (!canEditProject(project)) {
+      showToast(currentLang === 'ar' ? 'يمكنك تحديث مشاريعك فقط' : 'You can only update projects assigned to or created by you.', 'error');
+      return;
+    }
 
     const pName = getProjectField(project, 'name');
     const pDept = getProjectField(project, 'department');
@@ -2488,6 +2544,10 @@
    * Delete Confirmation
    */
   function promptDelete(projectId) {
+    if (!canDeleteProject()) {
+      showToast(currentLang === 'ar' ? 'الحذف متاح للمسؤول فقط' : 'Only administrators can delete projects.', 'error');
+      return;
+    }
     const project = projects.find(p => p.id === projectId);
     if (!project) return;
 

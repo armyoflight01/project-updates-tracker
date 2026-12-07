@@ -4,6 +4,10 @@
 .env.*.local
 .env.production
 
+# Sensitive Database Backups (NEVER push to GitHub)
+backups/*.sql
+backups/*.gz
+
 # OS & Editor Files
 .DS_Store
 Thumbs.db

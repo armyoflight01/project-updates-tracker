@@ -284,9 +284,46 @@ function logAudit($action, $details = null, $userId = null, $username = null) {
     }
 }
 
-// Allow login from any computer, OS (Windows/Mac/Mobile), and IP address without IP lockout
+// Per-username brute-force protection (never blocks shared office/proxy IPs)
 function checkBruteForce($username) {
-    return true;
+    try {
+        $uname = trim((string)$username);
+        if ($uname === '') return true;
+
+        $pdo = getDbConnection();
+        $stmt = $pdo->prepare("
+            SELECT COUNT(*) AS failed_count
+            FROM `login_attempts`
+            WHERE LOWER(`username`) = LOWER(?)
+              AND `attempted_at` > (NOW() - INTERVAL 10 MINUTE)
+        ");
+        $stmt->execute([$uname]);
+        $count = (int)$stmt->fetchColumn();
+
+        return $count < 12;
+    } catch (Exception $e) {
+        return true;
+    }
+}
+
+// Check if authenticated user has permission to edit a specific project
+function canUserEditProject($user, $projectRow) {
+    if (!$user || !$projectRow) return false;
+    if (($user['role'] ?? '') === 'admin') return true;
+
+    $uname    = strtolower(trim((string)($user['username'] ?? '')));
+    $fullName = strtolower(trim((string)($user['fullName'] ?? '')));
+
+    $createdBy = strtolower(trim((string)($projectRow['created_by'] ?? '')));
+    $manager   = strtolower(trim((string)($projectRow['project_manager'] ?? '')));
+
+    if ($uname !== '' && ($createdBy === $uname || $manager === $uname)) {
+        return true;
+    }
+    if ($fullName !== '' && $manager === $fullName) {
+        return true;
+    }
+    return false;
 }
 
 // Reset all failed logins (maintenance utility)

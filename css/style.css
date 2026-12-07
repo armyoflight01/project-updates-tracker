@@ -457,8 +457,8 @@ html[dir="rtl"] .dropdown-item {
    ========================================================================== */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1.25rem;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1.15rem;
 }
 
 .kpi-card {
@@ -524,11 +524,13 @@ html[dir="rtl"] .dropdown-item {
   color: #0284c7;
 }
 
-/* Delayed / Urgent Card (Franchise Ready Red) */
-.card-delayed {
+/* Delayed / Urgent & Overdue Cards (Franchise Ready Red) */
+.card-delayed,
+.card-overdue {
   border-left: 4.5px solid var(--brand-red);
 }
-.card-delayed .kpi-icon-box {
+.card-delayed .kpi-icon-box,
+.card-overdue .kpi-icon-box {
   background-color: var(--brand-red-subtle);
   color: var(--brand-red);
 }
@@ -550,7 +552,8 @@ html[dir="rtl"] .card-in-progress {
   border-left: 1px solid var(--surface-border);
   border-right: 4.5px solid #0284c7;
 }
-html[dir="rtl"] .card-delayed {
+html[dir="rtl"] .card-delayed,
+html[dir="rtl"] .card-overdue {
   border-left: 1px solid var(--surface-border);
   border-right: 4.5px solid var(--brand-red);
 }
@@ -995,6 +998,34 @@ html[dir="rtl"] .status-pill.completed::before {
 }
 .date-overdue svg {
   color: var(--brand-red);
+}
+.overdue-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--brand-red-subtle);
+  color: var(--brand-red);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.view-only-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: #f1f5f9;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.update-cell-readonly {
+  cursor: default !important;
+}
+.update-cell-readonly:hover {
+  background: transparent !important;
+  border-color: transparent !important;
 }
 
 /* Action Buttons */

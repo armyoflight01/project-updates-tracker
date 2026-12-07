@@ -55,8 +55,8 @@ try {
             jsonResponse(false, 'Username, password, and full name are required.', null, 400);
         }
 
-        if (strlen($password) < 6) {
-            jsonResponse(false, 'Password must be at least 6 characters long.', null, 400);
+        if (strlen($password) < 8) {
+            jsonResponse(false, 'Password must be at least 8 characters long.', null, 400);
         }
 
         $role = ($role === 'admin') ? 'admin' : 'user';
@@ -139,8 +139,8 @@ try {
 
         // Update with optional new password
         if (!empty($password)) {
-            if (strlen($password) < 6) {
-                jsonResponse(false, 'Password must be at least 6 characters long.', null, 400);
+            if (strlen($password) < 8) {
+                jsonResponse(false, 'Password must be at least 8 characters long.', null, 400);
             }
             $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 10]);
             $stmt = $pdo->prepare("

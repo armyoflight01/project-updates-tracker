@@ -235,6 +235,50 @@ const TrackerAPI = (function () {
         method: 'POST',
         body
       });
+    },
+
+    // ----------------------------------------------------
+    // Database Backup (Admin Only)
+    // ----------------------------------------------------
+    async downloadBackup() {
+      const url = BASE_URL + 'backup.php?action=download';
+      const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+      const token = getToken();
+      if (token) {
+        headers['X-Auth-Token'] = token;
+        headers['Authorization'] = 'Bearer ' + token;
+      }
+
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({ message: 'Backup failed' }));
+          return { ok: false, success: false, message: errData.message || 'Backup failed' };
+        }
+
+        const blob = await res.blob();
+        const disposition = res.headers.get('Content-Disposition') || '';
+        const match = disposition.match(/filename="?([^"]+)"?/i);
+        const filename = match ? match[1] : `franchise_ready_backup_${new Date().toISOString().slice(0, 10)}.sql`;
+
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+
+        return { ok: true, success: true, filename };
+      } catch (err) {
+        return { ok: false, success: false, message: 'Unable to download backup.' };
+      }
     }
   };
 })();

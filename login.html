@@ -20,10 +20,10 @@
           <span class="live-dot"></span> <span data-i18n="liveStatus">Live Status</span>
         </span>
         <span class="login-system-title" data-i18n="appSubtitle">Franchise Ready Saudi Arabia &bull; فرنشايز ريدي</span>
-        <a href="api/install.php" target="_blank" class="db-status-pill" id="dbStatusPill" style="display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; background:rgba(255,255,255,0.15); padding:3px 10px; border-radius:12px; color:#fff; text-decoration:none; margin-left:10px;">
+        <span class="db-status-pill" id="dbStatusPill" style="display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; background:rgba(255,255,255,0.15); padding:3px 10px; border-radius:12px; color:#fff; margin-left:10px;">
           <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:#10b981;"></span>
-          <span id="dbStatusText">MySQL / PHP Ready</span>
-        </a>
+          <span id="dbStatusText" data-i18n="securedConnection">Secured Portal</span>
+        </span>
       </div>
 
       <!-- Bilingual Language Switcher -->
@@ -54,7 +54,7 @@
       <!-- Titles -->
       <div class="login-heading">
         <h1 class="login-title" data-i18n="loginPageTitle">Executive Portal Sign In</h1>
-        <p class="login-desc" data-i18n="loginPageDesc">Enter your administrative or staff credentials to access the Project &amp; Updates Tracker.</p>
+        <p class="login-desc" data-i18n="loginPageDesc">Enter your authorized credentials to access the Project &amp; Updates Tracker.</p>
       </div>
 
       <!-- Alert Error Banner -->
@@ -69,7 +69,7 @@
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
               <circle cx="12" cy="7" r="4"></circle>
             </svg>
-            <input type="text" id="inputUsername" class="form-control" placeholder="e.g., ibraheem01" required autocomplete="username">
+            <input type="text" id="inputUsername" class="form-control" placeholder="Enter your username" required autocomplete="username">
           </div>
         </div>
 
@@ -83,20 +83,6 @@
             <input type="password" id="inputPassword" class="form-control" placeholder="•••••••••" required autocomplete="current-password">
             <button type="button" class="btn-toggle-password" id="btnTogglePassword" title="Show/Hide Password">👁</button>
           </div>
-        </div>
-
-        <!-- Default Credentials Helper Card -->
-        <div class="login-credentials-box">
-          <div class="creds-info">
-            <span class="creds-title" data-i18n="hintDefaultCreds">Default Admin Login:</span>
-            <div class="creds-tags">
-              <span><strong data-i18n="lblUsername">Username:</strong> <code>ibraheem01</code></span>
-              <span><strong data-i18n="lblPassword">Password:</strong> <code>123456789</code></span>
-            </div>
-          </div>
-          <button type="button" class="btn btn-sm btn-secondary btn-fill-demo" id="btnFillDemo" title="Auto-fill default admin credentials">
-            <span data-i18n="btnAutoFill">Auto Fill</span>
-          </button>
         </div>
 
         <!-- Submit Button -->

@@ -1,12 +1,35 @@
 # ====================================================================
-# Franchise Ready Saudi Arabia - Universal Apache / Shared Hosting Rules
-# Compatible with XAMPP, cPanel, Hostinger, Namecheap, Linux & Windows
+# Franchise Ready Saudi Arabia - Production Security & HTTPS Rules
+# Compatible with XAMPP, cPanel, Hostinger, Cloudflare, Apache 2.2/2.4
 # ====================================================================
 
 DirectoryIndex login.html index.html
 
-# Block direct web access to secret & config files (no risky Options directive)
-<FilesMatch "^(\.env|\.env\..*|config\.php|database\.sql|Dockerfile|docker-compose\.yml|\.gitignore)$">
+# 1. Force HTTPS in Production (Automatically skipped on localhost / 127.0.0.1)
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Skip HTTPS redirect for local XAMPP development
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+    # Redirect if not HTTPS directly AND not HTTPS via Cloudflare / Reverse Proxy
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block direct HTTP access to protected internal directories
+    RewriteRule ^(backups|migrations|scripts)(/.*)?$ - [F,L]
+</IfModule>
+
+# 2. Enforce HSTS & Security Headers on HTTPS
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+</IfModule>
+
+# 3. Block Direct Web Access to Sensitive Files, Installers & SQL Dumps
+<FilesMatch "^(\.env|\.env\..*|config\.php|install\.php|cron_backup\.php|.*\.sql|Dockerfile|docker-compose\.yml|\.gitignore)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

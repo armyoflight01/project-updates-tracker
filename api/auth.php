@@ -35,15 +35,16 @@ try {
     }
 
     // ----------------------------------------------------
-    // GET/POST ?action=unlock - Clear any failed login throttle
+    // POST ?action=unlock - Admin-only utility to clear failed login throttle
     // ----------------------------------------------------
     if ($action === 'unlock') {
+        requireAdmin();
         resetAllFailedLogins();
-        jsonResponse(true, 'Login attempts counter has been cleared. You can sign in now.');
+        jsonResponse(true, 'Login attempts counter has been cleared.');
     }
 
     // ----------------------------------------------------
-    // POST ?action=login - Authenticate with rate limiting & bcrypt
+    // POST ?action=login - Authenticate with per-user throttling & strict BCRYPT
     // ----------------------------------------------------
     if ($method === 'POST' && ($action === 'login' || empty($action))) {
         $body = getRequestBody();
@@ -54,10 +55,10 @@ try {
             jsonResponse(false, 'Please provide both username and password.', null, 400);
         }
 
-        // 1. Check Brute-Force Rate Limiting (bypassed on localhost and for admin)
+        // 1. Check per-username rate limiting
         if (!checkBruteForce($username)) {
-            logAudit('LOGIN_LOCKED', "Brute force lock triggered for: $username");
-            jsonResponse(false, 'Too many failed login attempts. Please wait 10 minutes before trying again.', null, 429);
+            logAudit('LOGIN_LOCKED', "Rate limit triggered for username: $username");
+            jsonResponse(false, 'Too many failed login attempts for this account. Please wait 10 minutes or contact an administrator.', null, 429);
         }
 
         // 2. Fetch User by Username (Case-insensitive)
@@ -65,18 +66,10 @@ try {
         $stmt->execute([$username]);
         $user = $stmt->fetch();
 
-        // 3. Verify Password (supports BCRYPT and fallback plain-text with auto-upgrade)
+        // 3. Strict BCRYPT Password Verification
         $passwordMatches = false;
-        if ($user && ($user['status'] === 'active' || empty($user['status']))) {
-            if (password_verify($password, $user['password'])) {
-                $passwordMatches = true;
-            } elseif ($password === $user['password']) {
-                $passwordMatches = true;
-                // Upgrade plain-text password to secure BCRYPT immediately
-                $newHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 10]);
-                $updHash = $pdo->prepare("UPDATE `users` SET `password` = ? WHERE `id` = ?");
-                $updHash->execute([$newHash, $user['id']]);
-            }
+        if ($user && $user['status'] === 'active' && !empty($user['password'])) {
+            $passwordMatches = password_verify($password, $user['password']);
         }
 
         if ($user && $passwordMatches) {
@@ -144,33 +137,26 @@ try {
     // POST ?action=change_password - Change credentials
     // ----------------------------------------------------
     if ($method === 'POST' && $action === 'change_password') {
+        $authUser = requireAuth();
         $body = getRequestBody();
         $oldPassword = $body['oldPassword'] ?? '';
         $newPassword = $body['newPassword'] ?? '';
-        $currentUsername = trim($body['currentUsername'] ?? $_SESSION['user_username'] ?? '');
 
-        if (empty($currentUsername)) {
-            jsonResponse(false, 'Unable to identify user account. Please sign in again.', null, 401);
+        if (empty($newPassword) || strlen($newPassword) < 8) {
+            jsonResponse(false, 'New password must be at least 8 characters long.', null, 400);
         }
 
-        if (empty($newPassword) || strlen($newPassword) < 6) {
-            jsonResponse(false, 'New password must be at least 6 characters long.', null, 400);
-        }
-
-        // Fetch user from DB
-        $stmt = $pdo->prepare("SELECT `id`, `username`, `password`, `full_name`, `role` FROM `users` WHERE LOWER(`username`) = LOWER(?)");
-        $stmt->execute([$currentUsername]);
+        // Fetch authenticated user from DB by session/token ID (cannot target other accounts)
+        $stmt = $pdo->prepare("SELECT `id`, `username`, `password`, `full_name`, `role` FROM `users` WHERE `id` = ?");
+        $stmt->execute([$authUser['id']]);
         $targetUser = $stmt->fetch();
 
         if (!$targetUser) {
             jsonResponse(false, 'User not found in system database.', null, 404);
         }
 
-        // Verify current password (supports BCRYPT and fallback plain-text)
-        $dbPass = $targetUser['password'];
-        $oldMatches = (password_verify($oldPassword, $dbPass) || $oldPassword === $dbPass);
-
-        if (!$oldMatches) {
+        // Strict BCRYPT verification of current password
+        if (!password_verify($oldPassword, $targetUser['password'])) {
             jsonResponse(false, 'Current password is incorrect.', null, 400);
         }
 

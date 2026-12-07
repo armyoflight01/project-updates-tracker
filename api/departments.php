@@ -23,9 +23,10 @@ try {
     $pdo = getDbConnection();
 
     // ----------------------------------------------------
-    // GET - Retrieve Departments
+    // GET - Retrieve Departments (Authenticated Users Only)
     // ----------------------------------------------------
     if ($method === 'GET') {
+        requireAuth();
         $stmt = $pdo->query("SELECT `id`, `name`, `code`, `description`, `created_at` FROM `departments` ORDER BY `name` ASC");
         $departments = $stmt->fetchAll();
 
@@ -33,9 +34,10 @@ try {
     }
 
     // ----------------------------------------------------
-    // POST - Add New Department
+    // POST - Add New Department (Authenticated Users Only)
     // ----------------------------------------------------
     if ($method === 'POST') {
+        $authUser = requireAuth();
         $body = getRequestBody();
         $name = trim($body['name'] ?? '');
         $code = trim($body['code'] ?? '');

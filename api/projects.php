@@ -107,7 +107,7 @@ try {
             $params[] = $term;
         }
 
-        $sql .= " ORDER BY `updated_at` DESC, `id` DESC";
+        $sql .= " ORDER BY (CASE WHEN UPPER(`project_code`) LIKE 'FRDY%' THEN 0 ELSE 1 END) ASC, LENGTH(`project_code`) ASC, `project_code` ASC, `id` ASC";
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);

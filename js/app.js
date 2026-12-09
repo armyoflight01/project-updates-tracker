@@ -305,8 +305,8 @@
   // Sample Data matching Franchise Ready Executive Portfolio (Bilingual)
   const DEFAULT_SAMPLE_PROJECTS = [
     {
-      id: 'PRJ-101',
-      code: 'PRJ-101',
+      id: 'FRDY-01',
+      code: 'FRDY-01',
       name_en: 'Catering & Hospitality Division Launch',
       name_ar: 'إطلاق قطاع الضيافة وخدمات الإعاشة والتموين',
       department: 'Business Development',
@@ -322,8 +322,8 @@
       lastModified: new Date(Date.now() - 2 * 3600 * 1000).toISOString()
     },
     {
-      id: 'PRJ-102',
-      code: 'PRJ-102',
+      id: 'FRDY-02',
+      code: 'FRDY-02',
       name_en: 'Specialty Coffee Bar & Expo Setup',
       name_ar: 'تجهيز ركن القهوة المختصة وجناح المعرض الدولي',
       department: 'Events & Exhibitions',
@@ -339,8 +339,8 @@
       lastModified: new Date(Date.now() - 4 * 3600 * 1000).toISOString()
     },
     {
-      id: 'PRJ-103',
-      code: 'PRJ-103',
+      id: 'FRDY-03',
+      code: 'FRDY-03',
       name_en: 'Hospitality Operations & Logistics Contract',
       name_ar: 'عقد العمليات التشغيلية وسلاسل الإمداد اللوجستية',
       department: 'Operations & Logistics',
@@ -356,8 +356,8 @@
       lastModified: new Date(Date.now() - 24 * 3600 * 1000).toISOString()
     },
     {
-      id: 'PRJ-104',
-      code: 'PRJ-104',
+      id: 'FRDY-04',
+      code: 'FRDY-04',
       name_en: 'Brand Identity & Omni-Channel Campaign',
       name_ar: 'الهوية البصرية والحملة التسويقية متعددة القنوات',
       department: 'Marketing & Brand',
@@ -373,8 +373,8 @@
       lastModified: new Date('2026-11-21T09:00:00').toISOString()
     },
     {
-      id: 'PRJ-105',
-      code: 'PRJ-105',
+      id: 'FRDY-05',
+      code: 'FRDY-05',
       name_en: 'Food Safety & Hygiene Compliance Audit',
       name_ar: 'تدقيق السلامة الغذائية ومعايير الامتثال والرقابة',
       department: 'Quality & Compliance',
@@ -400,7 +400,7 @@
   let projects = [];
   let currentFilter = 'all';
   let searchQuery = '';
-  let sortColumn = 'dueDate';
+  let sortColumn = 'code';
   let sortDirection = 'asc'; // 'asc' | 'desc'
   let deleteTargetId = null;
 
@@ -1988,8 +1988,22 @@
       });
     }
 
-    // Sorting
+    // Sorting (Natural numeric sorting for FRDY-01 up to FRDY-10+)
     result.sort((a, b) => {
+      if (sortColumn === 'code') {
+        const codeA = (a.code || '').trim().toUpperCase();
+        const codeB = (b.code || '').trim().toUpperCase();
+        const isFrdyA = /^FRDY[\s\-_]?\d+$/i.test(codeA);
+        const isFrdyB = /^FRDY[\s\-_]?\d+$/i.test(codeB);
+
+        // Keep FRDY-XX codes grouped first in ascending order (FRDY-01 -> FRDY-10+)
+        if (isFrdyA && !isFrdyB) return sortDirection === 'asc' ? -1 : 1;
+        if (!isFrdyA && isFrdyB) return sortDirection === 'asc' ? 1 : -1;
+
+        const cmp = codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+        return sortDirection === 'asc' ? cmp : -cmp;
+      }
+
       let valA, valB;
 
       if (sortColumn === 'progress') {
@@ -2210,19 +2224,22 @@
   }
 
   /**
-   * Generate Next Project Code (e.g. PRJ-106)
+   * Generate Next Project Code in sequential FRDY-01 .. FRDY-10+ format
    */
   function generateNextCode() {
-    let maxNum = 100;
+    let maxNum = 0;
     projects.forEach(p => {
-      if (p.code && p.code.startsWith('PRJ-')) {
-        const num = parseInt(p.code.replace('PRJ-', ''), 10);
+      if (!p.code) return;
+      const match = String(p.code).trim().toUpperCase().match(/^FRDY[\s\-_]?(\d+)$/);
+      if (match) {
+        const num = parseInt(match[1], 10);
         if (!isNaN(num) && num > maxNum) {
           maxNum = num;
         }
       }
     });
-    return `PRJ-${maxNum + 1}`;
+    const nextNum = maxNum + 1;
+    return `FRDY-${String(nextNum).padStart(2, '0')}`;
   }
 
   /**

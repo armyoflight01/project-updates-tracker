@@ -569,6 +569,7 @@
     initUsersAndAuth();
     initDepartments();
     loadProjects();
+    updateProjectCodeSelect();
     updateHeaderDate();
     bindEvents();
     applyTranslations();
@@ -704,6 +705,7 @@
       if (projRes.ok && projRes.success && projRes.data && Array.isArray(projRes.data.projects)) {
         projects = projRes.data.projects.map(mapDbProjectToModel);
         saveProjects();
+        updateProjectCodeSelect(el.projectCode ? el.projectCode.value : null);
         render();
         dbOnline = true;
         updateDbStatusUI(true, 'MySQL Connected');
@@ -984,6 +986,23 @@
         opt.selected = true;
       }
       el.clientDepartmentSelect.appendChild(opt);
+    });
+  }
+
+  function updateProjectCodeSelect(selectedCode = null) {
+    if (!el.projectCode || typeof ProjectCodeSelect === 'undefined') return;
+
+    const codes = projects.map(project => project.code).filter(Boolean);
+    const options = ProjectCodeSelect.buildProjectCodeOptions(codes, selectedCode);
+
+    el.projectCode.innerHTML = '';
+    options.forEach(option => {
+      const opt = document.createElement('option');
+      opt.value = option.value;
+      opt.textContent = option.label;
+      opt.disabled = option.disabled;
+      opt.selected = option.selected;
+      el.projectCode.appendChild(opt);
     });
   }
 
@@ -2250,7 +2269,7 @@
     const t = i18n[currentLang];
     el.editProjectId.value = '';
     el.modalTitle.textContent = t.modalAddTitle;
-    el.projectCode.value = generateNextCode();
+    updateProjectCodeSelect();
     el.projectName.value = '';
 
     // Reset departments dropdown and hide quick-add box
@@ -2288,7 +2307,7 @@
     const t = i18n[currentLang];
     el.editProjectId.value = project.id;
     el.modalTitle.textContent = `${t.modalEditPrefix}: ${project.code}`;
-    el.projectCode.value = project.code || '';
+    updateProjectCodeSelect(project.code || '');
     el.projectName.value = getProjectField(project, 'name');
 
     // Update departments dropdown with existing project department
@@ -2335,8 +2354,9 @@
 
     let hasError = false;
 
-    if (!code) {
-      showFieldError('errProjectCode', currentLang === 'ar' ? 'كود المشروع مطلوب' : 'Project code is required');
+    const codeValidation = ProjectCodeSelect.validateRequiredProjectCode(code);
+    if (!codeValidation.valid) {
+      showFieldError('errProjectCode', currentLang === 'ar' ? 'كود المشروع مطلوب' : codeValidation.error);
       hasError = true;
     }
     if (!name) {

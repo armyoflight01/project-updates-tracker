@@ -562,9 +562,48 @@
   };
 
   /**
+   * Ensure #projectCode is always an editable text input (self-heals if a stale cached HTML had <select>)
+   */
+  function ensureProjectCodeInput() {
+    let field = document.getElementById('projectCode');
+    if (field && field.tagName === 'SELECT') {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.id = 'projectCode';
+      input.className = field.className || 'form-control';
+      input.placeholder = 'FRDY-0001';
+      input.autocomplete = 'off';
+      input.maxLength = 50;
+      input.required = true;
+      field.parentNode.replaceChild(input, field);
+      field = input;
+    }
+
+    const staleAvailability = document.getElementById('projectCodeAvailability');
+    if (staleAvailability) {
+      staleAvailability.remove();
+    }
+
+    el.projectCode = field;
+
+    if (field && !field.dataset.codeListenersBound) {
+      field.dataset.codeListenersBound = '1';
+      field.addEventListener('input', () => {
+        showFieldError('errProjectCode', '');
+      });
+      field.addEventListener('blur', () => {
+        field.value = field.value.trim().toUpperCase();
+      });
+    }
+
+    return field;
+  }
+
+  /**
    * Initialize Application
    */
   function init() {
+    ensureProjectCodeInput();
     initLanguage();
     initUsersAndAuth();
     initDepartments();
@@ -2224,33 +2263,51 @@
   }
 
   /**
-   * Generate Next Project Code in sequential FRDY-01 .. FRDY-10+ format
+   * Generate Next Project Code in sequential FRDY format, matching existing zero-padding (e.g. FRDY-0001 or FRDY-01)
    */
   function generateNextCode() {
     let maxNum = 0;
+    let padWidth = 2;
+    const existingCodes = new Set();
+
     projects.forEach(p => {
       if (!p.code) return;
-      const match = String(p.code).trim().toUpperCase().match(/^FRDY[\s\-_]?(\d+)$/);
+      const normalized = String(p.code).trim().toUpperCase();
+      existingCodes.add(normalized);
+      const match = normalized.match(/^FRDY[\s\-_]?(\d+)$/);
       if (match) {
-        const num = parseInt(match[1], 10);
+        const digits = match[1];
+        if (digits.length > padWidth) {
+          padWidth = Math.min(digits.length, 6);
+        }
+        const num = parseInt(digits, 10);
         if (!isNaN(num) && num > maxNum) {
           maxNum = num;
         }
       }
     });
-    const nextNum = maxNum + 1;
-    return `FRDY-${String(nextNum).padStart(2, '0')}`;
+
+    let nextNum = maxNum + 1;
+    let candidate = `FRDY-${String(nextNum).padStart(padWidth, '0')}`;
+    while (existingCodes.has(candidate)) {
+      nextNum++;
+      candidate = `FRDY-${String(nextNum).padStart(padWidth, '0')}`;
+    }
+    return candidate;
   }
 
   /**
    * Open Add Project Modal
    */
   function openAddModal() {
+    ensureProjectCodeInput();
     clearErrors();
     const t = i18n[currentLang];
     el.editProjectId.value = '';
     el.modalTitle.textContent = t.modalAddTitle;
-    el.projectCode.value = generateNextCode();
+    if (el.projectCode) {
+      el.projectCode.value = generateNextCode();
+    }
     el.projectName.value = '';
 
     // Reset departments dropdown and hide quick-add box
@@ -2284,11 +2341,14 @@
       return;
     }
 
+    ensureProjectCodeInput();
     clearErrors();
     const t = i18n[currentLang];
     el.editProjectId.value = project.id;
     el.modalTitle.textContent = `${t.modalEditPrefix}: ${project.code}`;
-    el.projectCode.value = project.code || '';
+    if (el.projectCode) {
+      el.projectCode.value = String(project.code || '').trim();
+    }
     el.projectName.value = getProjectField(project, 'name');
 
     // Update departments dropdown with existing project department
@@ -2321,10 +2381,17 @@
    */
   async function handleProjectFormSubmit(e) {
     e.preventDefault();
+    ensureProjectCodeInput();
     clearErrors();
     const t = i18n[currentLang];
 
-    const code = el.projectCode.value.trim();
+    const editId = el.editProjectId.value;
+    const existing = editId ? projects.find(p => p.id === editId) : null;
+
+    const code = (el.projectCode ? el.projectCode.value : '').trim().toUpperCase();
+    if (el.projectCode) {
+      el.projectCode.value = code;
+    }
     const name = el.projectName.value.trim();
     const department = el.clientDepartmentSelect.value.trim();
     const manager = el.projectManager.value.trim();
@@ -2338,6 +2405,32 @@
     if (!code) {
       showFieldError('errProjectCode', currentLang === 'ar' ? 'كود المشروع مطلوب' : 'Project code is required');
       hasError = true;
+    } else {
+      const existingCodeNorm = existing && existing.code ? String(existing.code).trim().toUpperCase() : '';
+      const isCodeChanged = !existing || code !== existingCodeNorm;
+      if (isCodeChanged && !/^[A-Z0-9][A-Z0-9\-_]{1,49}$/.test(code)) {
+        showFieldError(
+          'errProjectCode',
+          currentLang === 'ar'
+            ? 'صيغة كود المشروع غير صالحة (مثال: FRDY-0001)'
+            : 'Invalid project code format. Use letters, numbers, and hyphens (e.g. FRDY-0001).'
+        );
+        hasError = true;
+      } else {
+        const duplicate = projects.find(p => {
+          const sameRecord = existing && ((existing.dbId && p.dbId === existing.dbId) || p.id === existing.id);
+          return !sameRecord && String(p.code || '').trim().toUpperCase() === code;
+        });
+        if (duplicate) {
+          showFieldError(
+            'errProjectCode',
+            currentLang === 'ar'
+              ? `كود المشروع '${code}' مستخدم بالفعل`
+              : `Project code '${code}' already exists.`
+          );
+          hasError = true;
+        }
+      }
     }
     if (!name) {
       showFieldError('errProjectName', currentLang === 'ar' ? 'اسم المشروع مطلوب' : 'Project name is required');
@@ -2361,9 +2454,6 @@
     }
 
     if (hasError) return;
-
-    const editId = el.editProjectId.value;
-    const existing = editId ? projects.find(p => p.id === editId) : null;
 
     // Persist directly to PHP / MySQL backend first when online
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {

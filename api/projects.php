@@ -167,8 +167,8 @@ try {
             jsonResponse(false, 'Please fill in all required fields.', null, 400);
         }
 
-        if (!preg_match('/^[A-Z0-9][A-Z0-9\-_]{1,48}$/', $code)) {
-            jsonResponse(false, 'Project code format is invalid. Use letters, numbers, and hyphens (e.g. PRJ-101 or FRDY-06).', null, 400);
+        if (!preg_match('/^[A-Z0-9][A-Z0-9\-_]{1,49}$/', $code)) {
+            jsonResponse(false, 'Project code format is invalid. Use letters, numbers, and hyphens (e.g. FRDY-0001 or PRJ-101).', null, 400);
         }
 
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {

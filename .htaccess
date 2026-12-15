@@ -20,12 +20,18 @@ DirectoryIndex login.html index.html
     RewriteRule ^(backups|migrations|scripts)(/.*)?$ - [F,L]
 </IfModule>
 
-# 2. Enforce HSTS & Security Headers on HTTPS
+# 2. Enforce HSTS, Security Headers & Prevent Stale Cached HTML
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+
+    <FilesMatch "\.(html|htm)$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+        Header set Pragma "no-cache"
+        Header set Expires "0"
+    </FilesMatch>
 </IfModule>
 
 # 3. Block Direct Web Access to Sensitive Files, Installers & SQL Dumps

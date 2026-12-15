@@ -578,9 +578,42 @@
   };
 
   /**
+   * Ensure #projectCode is always a read-only text input (self-heals if a stale cached HTML had <select>)
+   */
+  function ensureProjectCodeInput() {
+    let field = document.getElementById('projectCode');
+    if (field && field.tagName === 'SELECT') {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.id = 'projectCode';
+      input.className = 'form-control form-control-readonly';
+      input.placeholder = 'Auto-generated on save';
+      input.readOnly = true;
+      input.tabIndex = -1;
+      field.parentNode.replaceChild(input, field);
+      field = input;
+    }
+
+    if (field) {
+      field.readOnly = true;
+      field.required = false;
+      field.classList.add('form-control-readonly');
+    }
+
+    const staleAvailability = document.getElementById('projectCodeAvailability');
+    if (staleAvailability) {
+      staleAvailability.remove();
+    }
+
+    el.projectCode = field;
+    return field;
+  }
+
+  /**
    * Initialize Application
    */
   function init() {
+    ensureProjectCodeInput();
     initLanguage();
     initUsersAndAuth();
     initDepartments();
@@ -2257,34 +2290,52 @@
   }
 
   /**
-   * Generate Next Project Code in sequential FRDY-01 .. FRDY-10+ format
+   * Generate Next Project Code in sequential FRDY format, matching existing zero-padding (e.g. FRDY-0001 or FRDY-01)
    */
   function generateNextCode() {
     let maxNum = 0;
+    let padWidth = 2;
+    const existingCodes = new Set();
+
     projects.forEach(p => {
       if (!p.code) return;
-      const match = String(p.code).trim().toUpperCase().match(/^FRDY[\s\-_]?(\d+)$/);
+      const normalized = String(p.code).trim().toUpperCase();
+      existingCodes.add(normalized);
+      const match = normalized.match(/^FRDY[\s\-_]?(\d+)$/);
       if (match) {
-        const num = parseInt(match[1], 10);
+        const digits = match[1];
+        if (digits.length > padWidth) {
+          padWidth = Math.min(digits.length, 6);
+        }
+        const num = parseInt(digits, 10);
         if (!isNaN(num) && num > maxNum) {
           maxNum = num;
         }
       }
     });
-    const nextNum = maxNum + 1;
-    return `FRDY-${String(nextNum).padStart(2, '0')}`;
+
+    let nextNum = maxNum + 1;
+    let candidate = `FRDY-${String(nextNum).padStart(padWidth, '0')}`;
+    while (existingCodes.has(candidate)) {
+      nextNum++;
+      candidate = `FRDY-${String(nextNum).padStart(padWidth, '0')}`;
+    }
+    return candidate;
   }
 
   /**
    * Open Add Project Modal
    */
   function openAddModal() {
+    ensureProjectCodeInput();
     clearErrors();
     const t = i18n[currentLang];
     el.editProjectId.value = '';
     el.modalTitle.textContent = t.modalAddTitle;
-    el.projectCode.readOnly = true;
-    el.projectCode.value = nextAutoProjectCode || generateNextCode();
+    if (el.projectCode) {
+      el.projectCode.readOnly = true;
+      el.projectCode.value = nextAutoProjectCode || generateNextCode();
+    }
     if (el.projectCodeHint) {
       el.projectCodeHint.textContent = t.hintProjectCodeAuto;
     }
@@ -2333,13 +2384,16 @@
       return;
     }
 
+    ensureProjectCodeInput();
     clearErrors();
     const t = i18n[currentLang];
     const resolvedCode = project.code || (project.dbId ? `FRDY-${String(project.dbId).padStart(2, '0')}` : '');
     el.editProjectId.value = project.id;
     el.modalTitle.textContent = `${t.modalEditPrefix}: ${resolvedCode}`;
-    el.projectCode.readOnly = true;
-    el.projectCode.value = resolvedCode;
+    if (el.projectCode) {
+      el.projectCode.readOnly = true;
+      el.projectCode.value = resolvedCode;
+    }
     if (el.projectCodeHint) {
       el.projectCodeHint.textContent = t.hintProjectCodeLocked;
     }
@@ -2375,6 +2429,7 @@
    */
   async function handleProjectFormSubmit(e) {
     e.preventDefault();
+    ensureProjectCodeInput();
     clearErrors();
     const t = i18n[currentLang];
 
@@ -2414,9 +2469,8 @@
     const editId = el.editProjectId.value;
     const existing = editId ? projects.find(p => p.id === editId) : null;
     const fallbackCode = existing
-      ? (existing.code || el.projectCode.value.trim() || generateNextCode())
-      : (el.projectCode.value.trim() || nextAutoProjectCode || generateNextCode());
-
+      ? (existing.code || (el.projectCode ? el.projectCode.value.trim() : '') || generateNextCode())
+      : ((el.projectCode ? el.projectCode.value.trim() : '') || nextAutoProjectCode || generateNextCode());
     // Persist directly to PHP / MySQL backend first when online
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
       const apiData = {

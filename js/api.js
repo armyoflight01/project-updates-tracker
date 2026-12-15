@@ -165,6 +165,10 @@ const TrackerAPI = (function () {
       return request('projects.php' + query, { method: 'GET' });
     },
 
+    async getNextProjectCode() {
+      return request('projects.php?action=next_code', { method: 'GET' });
+    },
+
     async createProject(projectData) {
       return request('projects.php?action=create', {
         method: 'POST',

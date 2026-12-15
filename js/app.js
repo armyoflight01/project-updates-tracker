@@ -45,12 +45,14 @@
       kpiDelayed: 'DELAYED / URGENT',
       kpiOverdue: 'OVERDUE',
       kpiCompleted: 'COMPLETED',
+      kpiRejected: 'REJECTED',
       searchPlaceholder: 'Search project name, department, manager, or updates...',
       filterAll: 'All Projects',
       filterInProgress: 'In Progress',
       filterDelayed: 'Delayed / Urgent',
       filterOverdue: 'Overdue',
       filterCompleted: 'Completed',
+      filterRejected: 'Rejected',
       colDept: 'CLIENT / DEPARTMENT',
       colManager: 'PROJECT MANAGER',
       colStatus: 'STATUS',
@@ -69,6 +71,9 @@
       modalAddTitle: 'Add New Project',
       modalEditPrefix: 'Edit Project',
       lblProjectCode: 'PROJECT CODE',
+      badgeAutoId: 'Auto Database ID',
+      hintProjectCodeAuto: 'Assigned automatically from the database when created.',
+      hintProjectCodeLocked: 'Database ID assigned to this project (read-only).',
       lblProjectName: 'PROJECT NAME',
       phProjectName: 'Enter full project title...',
       lblDepartment: 'CLIENT / DEPARTMENT',
@@ -81,6 +86,7 @@
       optInProgress: 'In Progress',
       optDelayed: 'Delayed / Urgent',
       optCompleted: 'Completed',
+      optRejected: 'Rejected',
       lblDueDate: 'DUE DATE',
       lblProgress: 'PROGRESS',
       lblUpdates: 'LATEST UPDATES',
@@ -179,12 +185,14 @@
       kpiDelayed: 'متأخر / عاجل',
       kpiOverdue: 'متجاوز الموعد',
       kpiCompleted: 'مكتمل',
+      kpiRejected: 'مرفوض',
       searchPlaceholder: 'البحث عن اسم المشروع، القسم، المدير، أو التحديثات...',
       filterAll: 'جميع المشاريع',
       filterInProgress: 'قيد التنفيذ',
       filterDelayed: 'متأخر / عاجل',
       filterOverdue: 'متجاوز الموعد',
       filterCompleted: 'مكتمل',
+      filterRejected: 'مرفوض',
       colDept: 'العميل / القسم',
       colManager: 'مدير المشروع',
       colStatus: 'الحالة',
@@ -203,6 +211,9 @@
       modalAddTitle: 'إضافة مشروع جديد',
       modalEditPrefix: 'تعديل المشروع',
       lblProjectCode: 'كود المشروع',
+      badgeAutoId: 'معرّف تلقائي',
+      hintProjectCodeAuto: 'يُنشأ تلقائياً من قاعدة البيانات عند حفظ المشروع.',
+      hintProjectCodeLocked: 'معرّف قاعدة البيانات الثابت لهذا المشروع (للقراءة فقط).',
       lblProjectName: 'اسم المشروع',
       phProjectName: 'أدخل العنوان الكامل للمشروع...',
       lblDepartment: 'العميل / القسم',
@@ -215,6 +226,7 @@
       optInProgress: 'قيد التنفيذ',
       optDelayed: 'متأخر / عاجل',
       optCompleted: 'مكتمل',
+      optRejected: 'مرفوض',
       lblDueDate: 'تاريخ التسليم',
       lblProgress: 'نسبة الإنجاز',
       lblUpdates: 'آخر التحديثات',
@@ -398,6 +410,7 @@
   let usersList = [];
   let departmentsList = [];
   let projects = [];
+  let nextAutoProjectCode = '';
   let currentFilter = 'all';
   let searchQuery = '';
   let sortColumn = 'code';
@@ -435,6 +448,7 @@
     kpiDelayed: document.getElementById('kpiDelayed'),
     kpiOverdue: document.getElementById('kpiOverdue'),
     kpiCompleted: document.getElementById('kpiCompleted'),
+    kpiRejected: document.getElementById('kpiRejected'),
 
     // Filter counts
     countAll: document.getElementById('countAll'),
@@ -442,6 +456,7 @@
     countDelayed: document.getElementById('countDelayed'),
     countOverdue: document.getElementById('countOverdue'),
     countCompleted: document.getElementById('countCompleted'),
+    countRejected: document.getElementById('countRejected'),
 
     // Search & Filters
     searchInput: document.getElementById('searchInput'),
@@ -464,6 +479,7 @@
     projectForm: document.getElementById('projectForm'),
     editProjectId: document.getElementById('editProjectId'),
     projectCode: document.getElementById('projectCode'),
+    projectCodeHint: document.getElementById('projectCodeHint'),
     projectName: document.getElementById('projectName'),
     clientDepartmentSelect: document.getElementById('clientDepartmentSelect'),
     btnToggleAddDept: document.getElementById('btnToggleAddDept'),
@@ -604,7 +620,7 @@
   }
 
   function isProjectOverdue(project) {
-    if (!project || !project.dueDate || project.status === 'Completed') return false;
+    if (!project || !project.dueDate || project.status === 'Completed' || project.status === 'Rejected') return false;
     return String(project.dueDate).substring(0, 10) < getTodayLocalDateStr();
   }
 
@@ -628,10 +644,14 @@
   }
 
   function mapDbProjectToModel(row) {
+    const dbId = parseInt(row.id, 10) || 0;
+    const resolvedCode = (row.project_code && String(row.project_code).trim())
+      ? String(row.project_code).trim()
+      : (dbId > 0 ? `FRDY-${String(dbId).padStart(2, '0')}` : '');
     return {
-      id: row.project_code || ('PRJ-' + row.id),
-      dbId: parseInt(row.id, 10) || 0,
-      code: row.project_code,
+      id: resolvedCode || ('FRDY-' + row.id),
+      dbId: dbId,
+      code: resolvedCode,
       name_en: row.project_name,
       name_ar: row.project_name,
       department: row.client_department,
@@ -703,6 +723,9 @@
       const projRes = await TrackerAPI.getProjects();
       if (projRes.ok && projRes.success && projRes.data && Array.isArray(projRes.data.projects)) {
         projects = projRes.data.projects.map(mapDbProjectToModel);
+        if (projRes.data.nextProjectCode) {
+          nextAutoProjectCode = projRes.data.nextProjectCode;
+        }
         saveProjects();
         render();
         dbOnline = true;
@@ -1008,6 +1031,7 @@
       if (status === 'In Progress') return 'قيد التنفيذ';
       if (status === 'Delayed / Urgent') return 'متأخر / عاجل';
       if (status === 'Completed') return 'مكتمل';
+      if (status === 'Rejected') return 'مرفوض';
     }
     return status;
   }
@@ -2037,18 +2061,21 @@
     const delayed = projects.filter(p => p.status === 'Delayed / Urgent').length;
     const overdue = projects.filter(isProjectOverdue).length;
     const completed = projects.filter(p => p.status === 'Completed').length;
+    const rejected = projects.filter(p => p.status === 'Rejected').length;
 
     if (el.kpiTotal) el.kpiTotal.textContent = total;
     if (el.kpiInProgress) el.kpiInProgress.textContent = inProgress;
     if (el.kpiDelayed) el.kpiDelayed.textContent = delayed;
     if (el.kpiOverdue) el.kpiOverdue.textContent = overdue;
     if (el.kpiCompleted) el.kpiCompleted.textContent = completed;
+    if (el.kpiRejected) el.kpiRejected.textContent = rejected;
 
     if (el.countAll) el.countAll.textContent = total;
     if (el.countInProgress) el.countInProgress.textContent = inProgress;
     if (el.countDelayed) el.countDelayed.textContent = delayed;
     if (el.countOverdue) el.countOverdue.textContent = overdue;
     if (el.countCompleted) el.countCompleted.textContent = completed;
+    if (el.countRejected) el.countRejected.textContent = rejected;
   }
 
   /**
@@ -2077,8 +2104,11 @@
     items.forEach(project => {
       const tr = document.createElement('tr');
       const isDelayed = project.status === 'Delayed / Urgent';
+      const isRejected = project.status === 'Rejected';
       if (isDelayed) {
         tr.classList.add('row-delayed-urgent');
+      } else if (isRejected) {
+        tr.classList.add('row-rejected');
       }
 
       const pName = getProjectField(project, 'name');
@@ -2105,6 +2135,9 @@
       } else if (project.status === 'Completed') {
         statusClass = 'completed';
         fillClass = 'fill-completed';
+      } else if (project.status === 'Rejected') {
+        statusClass = 'rejected';
+        fillClass = 'fill-rejected';
       }
 
       // Check if overdue (local date accurate) & compute permissions
@@ -2250,8 +2283,24 @@
     const t = i18n[currentLang];
     el.editProjectId.value = '';
     el.modalTitle.textContent = t.modalAddTitle;
-    el.projectCode.value = generateNextCode();
+    el.projectCode.readOnly = true;
+    el.projectCode.value = nextAutoProjectCode || generateNextCode();
+    if (el.projectCodeHint) {
+      el.projectCodeHint.textContent = t.hintProjectCodeAuto;
+    }
     el.projectName.value = '';
+
+    // Refresh live next database ID preview when online
+    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer && typeof TrackerAPI.getNextProjectCode === 'function') {
+      TrackerAPI.getNextProjectCode().then(res => {
+        if (res && res.success && res.data && res.data.next_project_code) {
+          nextAutoProjectCode = res.data.next_project_code;
+          if (!el.editProjectId.value && el.projectModal.classList.contains('show')) {
+            el.projectCode.value = nextAutoProjectCode;
+          }
+        }
+      }).catch(() => {});
+    }
 
     // Reset departments dropdown and hide quick-add box
     updateDepartmentsDropdown();
@@ -2286,9 +2335,14 @@
 
     clearErrors();
     const t = i18n[currentLang];
+    const resolvedCode = project.code || (project.dbId ? `FRDY-${String(project.dbId).padStart(2, '0')}` : '');
     el.editProjectId.value = project.id;
-    el.modalTitle.textContent = `${t.modalEditPrefix}: ${project.code}`;
-    el.projectCode.value = project.code || '';
+    el.modalTitle.textContent = `${t.modalEditPrefix}: ${resolvedCode}`;
+    el.projectCode.readOnly = true;
+    el.projectCode.value = resolvedCode;
+    if (el.projectCodeHint) {
+      el.projectCodeHint.textContent = t.hintProjectCodeLocked;
+    }
     el.projectName.value = getProjectField(project, 'name');
 
     // Update departments dropdown with existing project department
@@ -2324,7 +2378,6 @@
     clearErrors();
     const t = i18n[currentLang];
 
-    const code = el.projectCode.value.trim();
     const name = el.projectName.value.trim();
     const department = el.clientDepartmentSelect.value.trim();
     const manager = el.projectManager.value.trim();
@@ -2335,10 +2388,6 @@
 
     let hasError = false;
 
-    if (!code) {
-      showFieldError('errProjectCode', currentLang === 'ar' ? 'كود المشروع مطلوب' : 'Project code is required');
-      hasError = true;
-    }
     if (!name) {
       showFieldError('errProjectName', currentLang === 'ar' ? 'اسم المشروع مطلوب' : 'Project name is required');
       hasError = true;
@@ -2364,11 +2413,13 @@
 
     const editId = el.editProjectId.value;
     const existing = editId ? projects.find(p => p.id === editId) : null;
+    const fallbackCode = existing
+      ? (existing.code || el.projectCode.value.trim() || generateNextCode())
+      : (el.projectCode.value.trim() || nextAutoProjectCode || generateNextCode());
 
     // Persist directly to PHP / MySQL backend first when online
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
       const apiData = {
-        project_code: code,
         project_name: name,
         client_department: department,
         project_manager: manager,
@@ -2389,23 +2440,22 @@
         if (editId) {
           apiData.id = existing && existing.dbId ? existing.dbId : 0;
           apiData.original_code = existing ? existing.code : editId;
+          apiData.project_code = existing ? existing.code : fallbackCode;
           res = await TrackerAPI.updateProject(apiData);
         } else {
+          // Project code is automatically generated from the database ID on creation
           res = await TrackerAPI.createProject(apiData);
         }
 
         if (res && res.success) {
+          const assignedCode = (res.data && (res.data.project_code || (res.data.project && res.data.project.project_code))) || fallbackCode;
           closeProjectModal();
           await syncWithBackend(true);
-          showToast(`${editId ? t.toastProjectUpdated : t.toastProjectAdded} (${code})`, 'success');
+          showToast(`${editId ? t.toastProjectUpdated : t.toastProjectAdded} (${assignedCode})`, 'success');
           return;
         } else if (res && !res.networkError) {
           const msg = res.message || 'Failed to save project to database';
-          if (msg.toLowerCase().includes('code')) {
-            showFieldError('errProjectCode', msg);
-          } else {
-            showToast(msg, 'error');
-          }
+          showToast(msg, 'error');
           return;
         }
       } catch (err) {
@@ -2422,10 +2472,11 @@
     if (editId) {
       const idx = projects.findIndex(p => p.id === editId);
       if (idx !== -1) {
+        const lockedCode = projects[idx].code || fallbackCode;
         const updatePayload = {
           ...projects[idx],
-          id: code,
-          code,
+          id: lockedCode,
+          code: lockedCode,
           name_en: name,
           name_ar: name,
           department,
@@ -2442,12 +2493,13 @@
         };
 
         projects[idx] = updatePayload;
-        showToast(`${t.toastProjectUpdated} (${code})`, 'success');
+        showToast(`${t.toastProjectUpdated} (${lockedCode})`, 'success');
       }
     } else {
+      const autoCode = generateNextCode();
       const newProject = {
-        id: code,
-        code,
+        id: autoCode,
+        code: autoCode,
         name_en: name,
         name_ar: name,
         department,
@@ -2463,7 +2515,7 @@
         lastModified: new Date().toISOString()
       };
       projects.unshift(newProject);
-      showToast(`${t.toastProjectAdded} (${code})`, 'success');
+      showToast(`${t.toastProjectAdded} (${autoCode})`, 'success');
     }
 
     saveProjects();

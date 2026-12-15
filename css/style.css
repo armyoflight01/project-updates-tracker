@@ -52,6 +52,11 @@
   --status-completed-dot: #38bdf8;
   --status-completed-bar: #1a326b;
 
+  --status-rejected-bg: #475569;
+  --status-rejected-text: #ffffff;
+  --status-rejected-bar: #64748b;
+  --status-rejected-row: #f8fafc;
+
   /* Design Constants */
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -457,8 +462,14 @@ html[dir="rtl"] .dropdown-item {
    ========================================================================== */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 1.15rem;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 1.05rem;
+}
+
+@media (max-width: 1280px) {
+  .kpi-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 .kpi-card {
@@ -547,6 +558,15 @@ html[dir="rtl"] .dropdown-item {
   color: var(--brand-navy);
 }
 
+/* Rejected Card (Muted Slate) */
+.card-rejected {
+  border-left: 4.5px solid #475569;
+}
+.card-rejected .kpi-icon-box {
+  background-color: #f1f5f9;
+  color: #475569;
+}
+
 /* RTL Mirrored Borders for KPI Cards */
 html[dir="rtl"] .card-in-progress {
   border-left: 1px solid var(--surface-border);
@@ -560,6 +580,10 @@ html[dir="rtl"] .card-overdue {
 html[dir="rtl"] .card-completed {
   border-left: 1px solid var(--surface-border);
   border-right: 4.5px solid var(--brand-navy);
+}
+html[dir="rtl"] .card-rejected {
+  border-left: 1px solid var(--surface-border);
+  border-right: 4.5px solid #475569;
 }
 
 /* ==========================================================================
@@ -775,6 +799,13 @@ html[dir="rtl"] .projects-table {
   background-color: #ffeceb;
 }
 
+.projects-table tbody tr.row-rejected {
+  background-color: var(--status-rejected-row);
+}
+.projects-table tbody tr.row-rejected:hover {
+  background-color: #f1f5f9;
+}
+
 .projects-table td {
   padding: 1.1rem 1.25rem;
   font-size: 0.88rem;
@@ -898,6 +929,24 @@ html[dir="rtl"] .status-pill.completed::before {
   margin-left: 0.2rem;
 }
 
+.status-pill.rejected {
+  background-color: var(--status-rejected-bg);
+  color: var(--status-rejected-text);
+}
+.status-pill.rejected .status-dot {
+  display: none;
+}
+.status-pill.rejected::before {
+  content: "✕";
+  font-weight: 800;
+  font-size: 0.78rem;
+  margin-right: 0.2rem;
+}
+html[dir="rtl"] .status-pill.rejected::before {
+  margin-right: 0;
+  margin-left: 0.2rem;
+}
+
 /* Progress Cell */
 .progress-cell {
   display: flex;
@@ -931,6 +980,7 @@ html[dir="rtl"] .status-pill.completed::before {
 .progress-fill.fill-in-progress { background-color: var(--status-inprogress-bar); }
 .progress-fill.fill-delayed { background-color: var(--status-delayed-bar); }
 .progress-fill.fill-completed { background-color: var(--status-completed-bar); }
+.progress-fill.fill-rejected { background-color: var(--status-rejected-bar); }
 
 /* Latest Updates Cell with Click-to-edit */
 .update-cell {
@@ -1320,6 +1370,46 @@ html[dir="rtl"] .status-pill.completed::before {
 
 .form-control.is-invalid {
   border-color: var(--brand-red);
+}
+
+.code-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.auto-id-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--brand-blue);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.form-control-readonly,
+.form-control[readonly] {
+  background-color: #f1f5f9;
+  color: var(--brand-navy);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  border: 1px dashed #94a3b8;
+  cursor: default;
+}
+
+.form-control-readonly:focus,
+.form-control[readonly]:focus {
+  border-color: #94a3b8;
+  box-shadow: none;
+}
+
+.field-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.3;
 }
 
 .field-error {

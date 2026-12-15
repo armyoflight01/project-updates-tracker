@@ -35,6 +35,75 @@ function ensureDepartmentExists(PDO $pdo, $departmentName) {
     }
 }
 
+function ensureRejectedStatusSupported(PDO $pdo) {
+    static $checked = false;
+    if ($checked) return;
+
+    try {
+        $stmt = $pdo->query("SHOW COLUMNS FROM `projects` LIKE 'status'");
+        $col = $stmt->fetch();
+        if ($col && isset($col['Type']) && stripos($col['Type'], "'Rejected'") === false) {
+            // Non-destructive ENUM append: preserves 100% of existing rows and data
+            $pdo->exec("
+                ALTER TABLE `projects`
+                MODIFY COLUMN `status` ENUM('In Progress', 'Delayed / Urgent', 'Completed', 'Rejected')
+                NOT NULL DEFAULT 'In Progress'
+            ");
+        }
+        $checked = true;
+    } catch (Exception $e) {
+        error_log("Status ENUM check/upgrade skipped: " . $e->getMessage());
+    }
+}
+
+function formatProjectCodeFromId($id) {
+    $num = max(1, (int)$id);
+    return 'FRDY-' . str_pad((string)$num, 2, '0', STR_PAD_LEFT);
+}
+
+function getNextAutoProjectCode(PDO $pdo) {
+    $nextId = 1;
+
+    try {
+        $stmt = $pdo->query("SELECT `AUTO_INCREMENT` FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'projects'");
+        $autoInc = (int)$stmt->fetchColumn();
+        if ($autoInc > $nextId) {
+            $nextId = $autoInc;
+        }
+    } catch (Exception $e) {
+        // Fallback to MAX(id) + 1 below
+    }
+
+    $maxId = (int)$pdo->query("SELECT COALESCE(MAX(`id`), 0) FROM `projects`")->fetchColumn();
+    if ($maxId + 1 > $nextId) {
+        $nextId = $maxId + 1;
+    }
+
+    $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?)");
+    while (true) {
+        $candidate = formatProjectCodeFromId($nextId);
+        $check->execute([$candidate]);
+        if (!$check->fetch()) {
+            return $candidate;
+        }
+        $nextId++;
+    }
+}
+
+function allocateUniqueCodeForProjectId(PDO $pdo, $projectId) {
+    $num = max(1, (int)$projectId);
+    $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?) AND `id` != ?");
+
+    while (true) {
+        $candidate = formatProjectCodeFromId($num);
+        $check->execute([$candidate, (int)$projectId]);
+        if (!$check->fetch()) {
+            return $candidate;
+        }
+        $num++;
+    }
+}
+
 function findProjectByIdOrCode(PDO $pdo, $id, $code = '', $originalCode = '') {
     $numId = is_numeric($id) ? (int)$id : 0;
     if ($numId > 0) {
@@ -69,6 +138,12 @@ try {
     if ($method === 'GET') {
         $authUser = requireAuth();
 
+        if ($action === 'next_code') {
+            jsonResponse(true, 'Next project code', [
+                'next_project_code' => getNextAutoProjectCode($pdo)
+            ]);
+        }
+
         $status = trim($_GET['status'] ?? '');
         $search = trim($_GET['search'] ?? '');
         $id     = isset($_GET['id']) ? (int)$_GET['id'] : 0;
@@ -90,7 +165,7 @@ try {
 
         if (!empty($status) && $status !== 'all') {
             if (strtolower($status) === 'overdue') {
-                $sql .= " AND `due_date` < CURDATE() AND `status` != 'Completed'";
+                $sql .= " AND `due_date` < CURDATE() AND `status` NOT IN ('Completed', 'Rejected')";
             } else {
                 $sql .= " AND `status` = ?";
                 $params[] = $status;
@@ -118,29 +193,32 @@ try {
         foreach ($projects as &$proj) {
             $proj['can_edit']   = canUserEditProject($authUser, $proj);
             $proj['can_delete'] = ($authUser['role'] === 'admin');
-            $proj['is_overdue'] = (!empty($proj['due_date']) && $proj['due_date'] < $todayDate && $proj['status'] !== 'Completed');
+            $proj['is_overdue'] = (!empty($proj['due_date']) && $proj['due_date'] < $todayDate && !in_array($proj['status'], ['Completed', 'Rejected'], true));
         }
         unset($proj);
 
-        // Calculate accurate KPI summaries including real Overdue count
+        // Calculate accurate KPI summaries including real Overdue & Rejected counts
         $kpiStmt = $pdo->query("
             SELECT 
                 COUNT(*) AS `total_count`,
                 COALESCE(SUM(CASE WHEN `status` = 'In Progress' THEN 1 ELSE 0 END), 0) AS `in_progress_count`,
                 COALESCE(SUM(CASE WHEN `status` = 'Delayed / Urgent' THEN 1 ELSE 0 END), 0) AS `delayed_count`,
                 COALESCE(SUM(CASE WHEN `status` = 'Completed' THEN 1 ELSE 0 END), 0) AS `completed_count`,
-                COALESCE(SUM(CASE WHEN `due_date` < CURDATE() AND `status` != 'Completed' THEN 1 ELSE 0 END), 0) AS `overdue_count`
+                COALESCE(SUM(CASE WHEN `status` = 'Rejected' THEN 1 ELSE 0 END), 0) AS `rejected_count`,
+                COALESCE(SUM(CASE WHEN `due_date` < CURDATE() AND `status` NOT IN ('Completed', 'Rejected') THEN 1 ELSE 0 END), 0) AS `overdue_count`
             FROM `projects`
         ");
         $kpi = $kpiStmt->fetch();
 
         jsonResponse(true, 'Projects retrieved successfully', [
             'projects' => $projects,
+            'nextProjectCode' => getNextAutoProjectCode($pdo),
             'kpis' => [
                 'total'      => (int)($kpi['total_count'] ?? 0),
                 'inProgress' => (int)($kpi['in_progress_count'] ?? 0),
                 'delayed'    => (int)($kpi['delayed_count'] ?? 0),
                 'completed'  => (int)($kpi['completed_count'] ?? 0),
+                'rejected'   => (int)($kpi['rejected_count'] ?? 0),
                 'overdue'    => (int)($kpi['overdue_count'] ?? 0)
             ]
         ]);
@@ -148,12 +226,12 @@ try {
 
     // ----------------------------------------------------
     // POST / Action: create - Create new Project (Authenticated Users)
+    // Project Code is automatically generated from the database ID
     // ----------------------------------------------------
     if ($method === 'POST' && ($action === 'create' || empty($action))) {
         $authUser = requireAuth();
         $body = getRequestBody();
 
-        $code         = strtoupper(trim($body['project_code'] ?? $body['projectCode'] ?? ''));
         $name         = trim($body['project_name'] ?? $body['projectName'] ?? '');
         $department   = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
         $manager      = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
@@ -163,61 +241,72 @@ try {
         $latestUpdate = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
         $currentUser  = $authUser['username'];
 
-        if (empty($code) || empty($name) || empty($department) || empty($manager) || empty($dueDate) || empty($latestUpdate)) {
+        if (empty($name) || empty($department) || empty($manager) || empty($dueDate) || empty($latestUpdate)) {
             jsonResponse(false, 'Please fill in all required fields.', null, 400);
-        }
-
-        if (!preg_match('/^[A-Z0-9][A-Z0-9\-_]{1,48}$/', $code)) {
-            jsonResponse(false, 'Project code format is invalid. Use letters, numbers, and hyphens (e.g. PRJ-101 or FRDY-06).', null, 400);
         }
 
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {
             jsonResponse(false, 'Due date must be in YYYY-MM-DD format.', null, 400);
         }
 
-        $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed'];
+        $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed', 'Rejected'];
         if (!in_array($status, $allowedStatuses, true)) {
             $status = 'In Progress';
+        }
+        if ($status === 'Rejected') {
+            ensureRejectedStatusSupported($pdo);
         }
 
         $progress = max(0, min(100, $progress));
 
-        $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?)");
-        $check->execute([$code]);
-        if ($check->fetch()) {
-            jsonResponse(false, "Project code '{$code}' already exists in database. Please use a unique project code.", null, 409);
-        }
-
         ensureDepartmentExists($pdo, $department);
 
-        $stmt = $pdo->prepare("
-            INSERT INTO `projects` 
-            (`project_code`, `project_name`, `client_department`, `project_manager`, `status`, `progress`, `due_date`, `latest_updates`, `created_by`) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
-        $stmt->execute([$code, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser]);
-        $newId = (int)$pdo->lastInsertId();
+        // Atomically insert and bind project_code directly to the new database row ID
+        $tempCode = 'TMP-' . bin2hex(random_bytes(8));
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare("
+                INSERT INTO `projects` 
+                (`project_code`, `project_name`, `client_department`, `project_manager`, `status`, `progress`, `due_date`, `latest_updates`, `created_by`) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $stmt->execute([$tempCode, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser]);
+            $newId = (int)$pdo->lastInsertId();
 
-        $histStmt = $pdo->prepare("
-            INSERT INTO `project_updates` (`project_id`, `update_text`, `updated_by`, `prev_status`, `new_status`, `prev_progress`, `new_progress`)
-            VALUES (?, ?, ?, NULL, ?, 0, ?)
-        ");
-        $histStmt->execute([$newId, $latestUpdate, $currentUser, $status, $progress]);
+            $code = allocateUniqueCodeForProjectId($pdo, $newId);
+            $codeStmt = $pdo->prepare("UPDATE `projects` SET `project_code` = ? WHERE `id` = ?");
+            $codeStmt->execute([$code, $newId]);
+
+            $histStmt = $pdo->prepare("
+                INSERT INTO `project_updates` (`project_id`, `update_text`, `updated_by`, `prev_status`, `new_status`, `prev_progress`, `new_progress`)
+                VALUES (?, ?, ?, NULL, ?, 0, ?)
+            ");
+            $histStmt->execute([$newId, $latestUpdate, $currentUser, $status, $progress]);
+
+            $pdo->commit();
+        } catch (Exception $txEx) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $txEx;
+        }
 
         $fetchStmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
         $fetchStmt->execute([$newId]);
         $createdRow = $fetchStmt->fetch();
 
-        logAudit('PROJECT_CREATED', "Created project #{$code}: {$name} ({$department})", $authUser['id'], $currentUser);
+        logAudit('PROJECT_CREATED', "Created project #{$code} (DB ID {$newId}): {$name} ({$department})", $authUser['id'], $currentUser);
 
         jsonResponse(true, 'Project saved to database successfully!', [
-            'id'      => $newId,
-            'project' => $createdRow
+            'id'           => $newId,
+            'project_code' => $code,
+            'project'      => $createdRow
         ], 201);
     }
 
     // ----------------------------------------------------
     // POST / Action: update - Modify Project (Admin OR Project Owner Only)
+    // Project Code remains locked to the database record
     // ----------------------------------------------------
     if ($method === 'POST' && $action === 'update') {
         $authUser = requireAuth();
@@ -225,7 +314,7 @@ try {
 
         $rawId        = $body['id'] ?? 0;
         $originalCode = trim($body['original_code'] ?? $body['originalCode'] ?? '');
-        $code         = strtoupper(trim($body['project_code'] ?? $body['projectCode'] ?? ''));
+        $requestedCode = strtoupper(trim($body['project_code'] ?? $body['projectCode'] ?? ''));
         $name         = trim($body['project_name'] ?? $body['projectName'] ?? '');
         $department   = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
         $manager      = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
@@ -235,7 +324,7 @@ try {
         $latestUpdate = trim($body['latest_updates'] ?? $body['latestUpdates'] ?? '');
         $currentUser  = $authUser['username'];
 
-        $existing = findProjectByIdOrCode($pdo, $rawId, $code, $originalCode);
+        $existing = findProjectByIdOrCode($pdo, $rawId, $requestedCode, $originalCode);
 
         if (!$existing) {
             jsonResponse(false, 'Project not found in database.', null, 404);
@@ -249,22 +338,28 @@ try {
 
         $id = (int)$existing['id'];
 
-        if (empty($code)) $code = $existing['project_code'];
+        // Preserve existing database-assigned project code (auto-heal only if empty)
+        $code = trim((string)($existing['project_code'] ?? ''));
+        if ($code === '') {
+            $code = allocateUniqueCodeForProjectId($pdo, $id);
+        }
+
         if (empty($name)) $name = $existing['project_name'];
         if (empty($department)) $department = $existing['client_department'];
         if (empty($manager)) $manager = $existing['project_manager'];
         if (empty($dueDate)) $dueDate = $existing['due_date'];
         if (empty($latestUpdate)) $latestUpdate = $existing['latest_updates'];
 
-        $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?) AND `id` != ?");
-        $check->execute([$code, $id]);
-        if ($check->fetch()) {
-            jsonResponse(false, "Project code '{$code}' already exists for another project.", null, 409);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {
+            jsonResponse(false, 'Due date must be in YYYY-MM-DD format.', null, 400);
         }
 
-        $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed'];
+        $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed', 'Rejected'];
         if (!in_array($status, $allowedStatuses, true)) {
             $status = $existing['status'];
+        }
+        if ($status === 'Rejected') {
+            ensureRejectedStatusSupported($pdo);
         }
         $progress = max(0, min(100, $progress));
 
@@ -293,8 +388,9 @@ try {
         logAudit('PROJECT_UPDATED', "Updated project #{$code}: {$name}", $authUser['id'], $currentUser);
 
         jsonResponse(true, 'Project updated in database successfully!', [
-            'id'      => $id,
-            'project' => $updatedRow
+            'id'           => $id,
+            'project_code' => $code,
+            'project'      => $updatedRow
         ]);
     }
 
@@ -325,7 +421,11 @@ try {
 
         $id = (int)$existing['id'];
         $newText = !empty($updateText) ? $updateText : $existing['latest_updates'];
-        $newStatus = $status ?: $existing['status'];
+        $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed', 'Rejected'];
+        $newStatus = ($status && in_array($status, $allowedStatuses, true)) ? $status : $existing['status'];
+        if ($newStatus === 'Rejected') {
+            ensureRejectedStatusSupported($pdo);
+        }
         $newProgress = $progress !== null ? max(0, min(100, $progress)) : (int)$existing['progress'];
 
         $upd = $pdo->prepare("

@@ -67,7 +67,7 @@ CREATE TABLE `projects` (
   `project_name` VARCHAR(255) NOT NULL,
   `client_department` VARCHAR(120) NOT NULL,
   `project_manager` VARCHAR(120) NOT NULL,
-  `status` ENUM('In Progress', 'Delayed / Urgent', 'Completed') NOT NULL DEFAULT 'In Progress',
+  `status` ENUM('In Progress', 'Delayed / Urgent', 'Completed', 'Rejected') NOT NULL DEFAULT 'In Progress',
   `progress` TINYINT UNSIGNED NOT NULL DEFAULT 0,
   `due_date` DATE NOT NULL,
   `latest_updates` TEXT NOT NULL,

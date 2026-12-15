@@ -56,52 +56,87 @@ function ensureRejectedStatusSupported(PDO $pdo) {
     }
 }
 
-function formatProjectCodeFromId($id) {
-    $num = max(1, (int)$id);
-    return 'FRDY-' . str_pad((string)$num, 2, '0', STR_PAD_LEFT);
+function formatProjectCodeFromNumber($num, $padWidth = 2) {
+    $n = max(1, (int)$num);
+    $width = max(2, min(6, (int)$padWidth));
+    return 'FRDY-' . str_pad((string)$n, $width, '0', STR_PAD_LEFT);
 }
 
-function getNextAutoProjectCode(PDO $pdo) {
-    $nextId = 1;
+function formatProjectCodeFromId($id) {
+    return formatProjectCodeFromNumber($id, 2);
+}
 
-    try {
-        $stmt = $pdo->query("SELECT `AUTO_INCREMENT` FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'projects'");
-        $autoInc = (int)$stmt->fetchColumn();
-        if ($autoInc > $nextId) {
-            $nextId = $autoInc;
+function getAllProjectCodes(PDO $pdo, $excludeProjectId = 0) {
+    if ((int)$excludeProjectId > 0) {
+        $stmt = $pdo->prepare("SELECT `project_code` FROM `projects` WHERE `id` != ? ORDER BY (CASE WHEN UPPER(`project_code`) LIKE 'FRDY%' THEN 0 ELSE 1 END) ASC, LENGTH(`project_code`) ASC, `project_code` ASC");
+        $stmt->execute([(int)$excludeProjectId]);
+    } else {
+        $stmt = $pdo->query("SELECT `project_code` FROM `projects` ORDER BY (CASE WHEN UPPER(`project_code`) LIKE 'FRDY%' THEN 0 ELSE 1 END) ASC, LENGTH(`project_code`) ASC, `project_code` ASC");
+    }
+    $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    $codes = [];
+    foreach ($rows as $raw) {
+        $c = trim((string)$raw);
+        if ($c !== '') {
+            $codes[] = $c;
         }
-    } catch (Exception $e) {
-        // Fallback to MAX(id) + 1 below
+    }
+    return $codes;
+}
+
+function normalizeRequestedProjectCode($raw) {
+    $trimmed = strtoupper(trim((string)$raw));
+    if ($trimmed === '' || $trimmed === 'AUTO') {
+        return 'AUTO';
+    }
+    if (preg_match('/^\d+$/', $trimmed)) {
+        return formatProjectCodeFromNumber((int)$trimmed, max(2, strlen($trimmed)));
+    }
+    if (preg_match('/^FRDY[\s\-_]?(\d+)$/', $trimmed, $m)) {
+        $digits = $m[1];
+        $num = (int)$digits;
+        if ($num < 1) {
+            return '';
+        }
+        $width = strlen($digits) > 2 ? min(6, strlen($digits)) : 2;
+        return 'FRDY-' . str_pad((string)$num, $width, '0', STR_PAD_LEFT);
+    }
+    return $trimmed;
+}
+
+function isValidProjectCodeFormat($code) {
+    return (bool)preg_match('/^[A-Z0-9][A-Z0-9\-_]{1,49}$/', (string)$code);
+}
+
+function getNextAutoProjectCode(PDO $pdo, $excludeProjectId = 0) {
+    $codes = getAllProjectCodes($pdo, $excludeProjectId);
+    $existingSet = [];
+    $maxFrdyNum = 0;
+
+    foreach ($codes as $code) {
+        $norm = strtoupper(trim($code));
+        if ($norm === '') continue;
+        $existingSet[$norm] = true;
+        if (preg_match('/^FRDY[\s\-_]?(\d+)$/', $norm, $m)) {
+            $num = (int)$m[1];
+            if ($num > $maxFrdyNum) {
+                $maxFrdyNum = $num;
+            }
+        }
     }
 
-    $maxId = (int)$pdo->query("SELECT COALESCE(MAX(`id`), 0) FROM `projects`")->fetchColumn();
-    if ($maxId + 1 > $nextId) {
-        $nextId = $maxId + 1;
-    }
-
-    $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?)");
+    $nextNum = $maxFrdyNum + 1;
     while (true) {
-        $candidate = formatProjectCodeFromId($nextId);
-        $check->execute([$candidate]);
-        if (!$check->fetch()) {
+        $candidate = formatProjectCodeFromNumber($nextNum, 2);
+        if (!isset($existingSet[strtoupper($candidate)])) {
             return $candidate;
         }
-        $nextId++;
+        $nextNum++;
     }
 }
 
 function allocateUniqueCodeForProjectId(PDO $pdo, $projectId) {
-    $num = max(1, (int)$projectId);
-    $check = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?) AND `id` != ?");
-
-    while (true) {
-        $candidate = formatProjectCodeFromId($num);
-        $check->execute([$candidate, (int)$projectId]);
-        if (!$check->fetch()) {
-            return $candidate;
-        }
-        $num++;
-    }
+    return getNextAutoProjectCode($pdo, (int)$projectId);
 }
 
 function findProjectByIdOrCode(PDO $pdo, $id, $code = '', $originalCode = '') {
@@ -140,7 +175,8 @@ try {
 
         if ($action === 'next_code') {
             jsonResponse(true, 'Next project code', [
-                'next_project_code' => getNextAutoProjectCode($pdo)
+                'next_project_code' => getNextAutoProjectCode($pdo),
+                'used_codes'        => getAllProjectCodes($pdo)
             ]);
         }
 
@@ -226,12 +262,13 @@ try {
 
     // ----------------------------------------------------
     // POST / Action: create - Create new Project (Authenticated Users)
-    // Project Code is automatically generated from the database ID
+    // Supports user-selected FRDY code OR automatic sequential FRDY-XX code
     // ----------------------------------------------------
     if ($method === 'POST' && ($action === 'create' || empty($action))) {
         $authUser = requireAuth();
         $body = getRequestBody();
 
+        $rawCode      = trim((string)($body['project_code'] ?? $body['projectCode'] ?? ''));
         $name         = trim($body['project_name'] ?? $body['projectName'] ?? '');
         $department   = trim($body['client_department'] ?? $body['clientDepartment'] ?? '');
         $manager      = trim($body['project_manager'] ?? $body['projectManager'] ?? '');
@@ -249,6 +286,20 @@ try {
             jsonResponse(false, 'Due date must be in YYYY-MM-DD format.', null, 400);
         }
 
+        $normalizedCode = normalizeRequestedProjectCode($rawCode);
+        $isAutoCode = ($normalizedCode === 'AUTO');
+
+        if (!$isAutoCode) {
+            if (!isValidProjectCodeFormat($normalizedCode)) {
+                jsonResponse(false, 'Invalid project code format. Use letters, numbers, and hyphens (e.g. FRDY-01).', null, 400);
+            }
+            $dupCheck = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?)");
+            $dupCheck->execute([$normalizedCode]);
+            if ($dupCheck->fetch()) {
+                jsonResponse(false, "Project code '{$normalizedCode}' is already in use. Please select another code or choose Auto.", null, 409);
+            }
+        }
+
         $allowedStatuses = ['In Progress', 'Delayed / Urgent', 'Completed', 'Rejected'];
         if (!in_array($status, $allowedStatuses, true)) {
             $status = 'In Progress';
@@ -261,34 +312,48 @@ try {
 
         ensureDepartmentExists($pdo, $department);
 
-        // Atomically insert and bind project_code directly to the new database row ID
-        $tempCode = 'TMP-' . bin2hex(random_bytes(8));
-        $pdo->beginTransaction();
-        try {
-            $stmt = $pdo->prepare("
-                INSERT INTO `projects` 
-                (`project_code`, `project_name`, `client_department`, `project_manager`, `status`, `progress`, `due_date`, `latest_updates`, `created_by`) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ");
-            $stmt->execute([$tempCode, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser]);
-            $newId = (int)$pdo->lastInsertId();
+        $newId = 0;
+        $code = '';
+        $maxAttempts = $isAutoCode ? 5 : 1;
 
-            $code = allocateUniqueCodeForProjectId($pdo, $newId);
-            $codeStmt = $pdo->prepare("UPDATE `projects` SET `project_code` = ? WHERE `id` = ?");
-            $codeStmt->execute([$code, $newId]);
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $pdo->beginTransaction();
+            try {
+                $code = $isAutoCode ? getNextAutoProjectCode($pdo) : $normalizedCode;
+                $stmt = $pdo->prepare("
+                    INSERT INTO `projects` 
+                    (`project_code`, `project_name`, `client_department`, `project_manager`, `status`, `progress`, `due_date`, `latest_updates`, `created_by`) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ");
+                $stmt->execute([$code, $name, $department, $manager, $status, $progress, $dueDate, $latestUpdate, $currentUser]);
+                $newId = (int)$pdo->lastInsertId();
 
-            $histStmt = $pdo->prepare("
-                INSERT INTO `project_updates` (`project_id`, `update_text`, `updated_by`, `prev_status`, `new_status`, `prev_progress`, `new_progress`)
-                VALUES (?, ?, ?, NULL, ?, 0, ?)
-            ");
-            $histStmt->execute([$newId, $latestUpdate, $currentUser, $status, $progress]);
+                $histStmt = $pdo->prepare("
+                    INSERT INTO `project_updates` (`project_id`, `update_text`, `updated_by`, `prev_status`, `new_status`, `prev_progress`, `new_progress`)
+                    VALUES (?, ?, ?, NULL, ?, 0, ?)
+                ");
+                $histStmt->execute([$newId, $latestUpdate, $currentUser, $status, $progress]);
 
-            $pdo->commit();
-        } catch (Exception $txEx) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+                $pdo->commit();
+                break;
+            } catch (PDOException $txEx) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                $isDuplicate = ($txEx->getCode() === '23000');
+                if ($isDuplicate && $isAutoCode && $attempt < $maxAttempts) {
+                    continue;
+                }
+                if ($isDuplicate && !$isAutoCode) {
+                    jsonResponse(false, "Project code '{$normalizedCode}' is already in use. Please select another code or choose Auto.", null, 409);
+                }
+                throw $txEx;
+            } catch (Exception $txEx) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $txEx;
             }
-            throw $txEx;
         }
 
         $fetchStmt = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ?");
@@ -338,10 +403,27 @@ try {
 
         $id = (int)$existing['id'];
 
-        // Preserve existing database-assigned project code (auto-heal only if empty)
-        $code = trim((string)($existing['project_code'] ?? ''));
-        if ($code === '') {
-            $code = allocateUniqueCodeForProjectId($pdo, $id);
+        // Allow keeping existing code, choosing another available code, or selecting Auto
+        $existingCode = trim((string)($existing['project_code'] ?? ''));
+        $rawRequestedCode = trim((string)($body['project_code'] ?? $body['projectCode'] ?? ''));
+
+        if ($rawRequestedCode === '' || strcasecmp($rawRequestedCode, $existingCode) === 0) {
+            $code = $existingCode !== '' ? $existingCode : getNextAutoProjectCode($pdo, $id);
+        } else {
+            $normalizedCode = normalizeRequestedProjectCode($rawRequestedCode);
+            if ($normalizedCode === 'AUTO') {
+                $code = getNextAutoProjectCode($pdo, $id);
+            } else {
+                if (!isValidProjectCodeFormat($normalizedCode)) {
+                    jsonResponse(false, 'Invalid project code format. Use letters, numbers, and hyphens (e.g. FRDY-01).', null, 400);
+                }
+                $dupCheck = $pdo->prepare("SELECT `id` FROM `projects` WHERE LOWER(`project_code`) = LOWER(?) AND `id` != ?");
+                $dupCheck->execute([$normalizedCode, $id]);
+                if ($dupCheck->fetch()) {
+                    jsonResponse(false, "Project code '{$normalizedCode}' is already in use by another project.", null, 409);
+                }
+                $code = $normalizedCode;
+            }
         }
 
         if (empty($name)) $name = $existing['project_name'];

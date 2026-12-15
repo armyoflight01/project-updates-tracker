@@ -71,9 +71,14 @@
       modalAddTitle: 'Add New Project',
       modalEditPrefix: 'Edit Project',
       lblProjectCode: 'PROJECT CODE',
+      btnAddCode: 'Custom Code',
       badgeAutoId: 'Auto Database ID',
       hintProjectCodeAuto: 'Assigned automatically from the database when created.',
       hintProjectCodeLocked: 'Database ID assigned to this project (read-only).',
+      hintProjectCodeSelect: 'Choose Auto for next sequential code (FRDY-11, FRDY-12...) or select FRDY-01 to FRDY-10+.',
+      hintProjectCodeEdit: 'Keep the current code, choose another available code, or pick Auto.',
+      phCustomCode: 'e.g., 15 or FRDY-15',
+      toastCodeAdded: 'Project code added',
       lblProjectName: 'PROJECT NAME',
       phProjectName: 'Enter full project title...',
       lblDepartment: 'CLIENT / DEPARTMENT',
@@ -211,9 +216,14 @@
       modalAddTitle: 'إضافة مشروع جديد',
       modalEditPrefix: 'تعديل المشروع',
       lblProjectCode: 'كود المشروع',
+      btnAddCode: 'كود مخصص',
       badgeAutoId: 'معرّف تلقائي',
       hintProjectCodeAuto: 'يُنشأ تلقائياً من قاعدة البيانات عند حفظ المشروع.',
       hintProjectCodeLocked: 'معرّف قاعدة البيانات الثابت لهذا المشروع (للقراءة فقط).',
+      hintProjectCodeSelect: 'اختر تلقائي للتسلسل التالي (FRDY-11، FRDY-12...) أو اختر من FRDY-01 إلى FRDY-10+.',
+      hintProjectCodeEdit: 'احتفظ بالكود الحالي أو اختر كوداً متاحاً آخر أو اختر تلقائي.',
+      phCustomCode: 'مثال: 15 أو FRDY-15',
+      toastCodeAdded: 'تمت إضافة كود المشروع',
       lblProjectName: 'اسم المشروع',
       phProjectName: 'أدخل العنوان الكامل للمشروع...',
       lblDepartment: 'العميل / القسم',
@@ -411,6 +421,9 @@
   let departmentsList = [];
   let projects = [];
   let nextAutoProjectCode = '';
+  let liveUsedProjectCodes = null;
+  let customProjectCodes = [];
+  let activeEditingProjectCode = '';
   let currentFilter = 'all';
   let searchQuery = '';
   let sortColumn = 'code';
@@ -480,6 +493,11 @@
     editProjectId: document.getElementById('editProjectId'),
     projectCode: document.getElementById('projectCode'),
     projectCodeHint: document.getElementById('projectCodeHint'),
+    btnToggleAddCode: document.getElementById('btnToggleAddCode'),
+    inlineAddCodeBox: document.getElementById('inlineAddCodeBox'),
+    newCodeInput: document.getElementById('newCodeInput'),
+    btnConfirmAddCode: document.getElementById('btnConfirmAddCode'),
+    btnCancelAddCode: document.getElementById('btnCancelAddCode'),
     projectName: document.getElementById('projectName'),
     clientDepartmentSelect: document.getElementById('clientDepartmentSelect'),
     btnToggleAddDept: document.getElementById('btnToggleAddDept'),
@@ -578,26 +596,37 @@
   };
 
   /**
-   * Ensure #projectCode is always a read-only text input (self-heals if a stale cached HTML had <select>)
+   * Ensure #projectCode is always a <select> dropdown (self-heals if a stale cached HTML had <input>)
    */
-  function ensureProjectCodeInput() {
+  function ensureProjectCodeSelect() {
     let field = document.getElementById('projectCode');
-    if (field && field.tagName === 'SELECT') {
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.id = 'projectCode';
-      input.className = 'form-control form-control-readonly';
-      input.placeholder = 'Auto-generated on save';
-      input.readOnly = true;
-      input.tabIndex = -1;
-      field.parentNode.replaceChild(input, field);
-      field = input;
+    if (field && field.tagName !== 'SELECT') {
+      const select = document.createElement('select');
+      select.id = 'projectCode';
+      select.className = 'form-control project-code-select';
+      select.required = true;
+      if (field.parentNode && !field.parentNode.classList.contains('select-wrapper')) {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'select-wrapper';
+        field.parentNode.replaceChild(wrapper, field);
+        wrapper.appendChild(select);
+      } else if (field.parentNode) {
+        field.parentNode.replaceChild(select, field);
+      }
+      field = select;
     }
 
     if (field) {
-      field.readOnly = true;
-      field.required = false;
-      field.classList.add('form-control-readonly');
+      field.disabled = false;
+      field.required = true;
+      field.classList.remove('form-control-readonly');
+      field.classList.add('project-code-select');
+      if (!field.dataset.codeChangeBound) {
+        field.dataset.codeChangeBound = '1';
+        field.addEventListener('change', () => {
+          showFieldError('errProjectCode', '');
+        });
+      }
     }
 
     const staleAvailability = document.getElementById('projectCodeAvailability');
@@ -609,11 +638,140 @@
     return field;
   }
 
+  function getAllExistingProjectCodes() {
+    const seen = new Set();
+    const list = [];
+    const addCode = (raw) => {
+      if (!raw) return;
+      const norm = String(raw).trim().toUpperCase();
+      if (!norm || seen.has(norm)) return;
+      seen.add(norm);
+      list.push(norm);
+    };
+
+    if (Array.isArray(liveUsedProjectCodes)) {
+      liveUsedProjectCodes.forEach(addCode);
+    }
+    projects.forEach(p => addCode(p.code));
+    return list;
+  }
+
+  function populateProjectCodeDropdown(selectedValue = null, currentProjectCode = '') {
+    const select = ensureProjectCodeSelect();
+    if (!select) return;
+
+    const existingCodes = getAllExistingProjectCodes();
+    const helper = window.ProjectCodeSelect;
+    const computedAuto = helper && typeof helper.computeNextFrdyCode === 'function'
+      ? helper.computeNextFrdyCode(existingCodes)
+      : generateNextCode();
+
+    const effectiveAuto = (nextAutoProjectCode && !existingCodes.includes(String(nextAutoProjectCode).trim().toUpperCase()))
+      ? String(nextAutoProjectCode).trim().toUpperCase()
+      : computedAuto;
+
+    let options;
+    if (helper && typeof helper.buildFrdyDropdownOptions === 'function') {
+      options = helper.buildFrdyDropdownOptions({
+        existingCodes,
+        nextAutoCode: effectiveAuto,
+        selectedCode: selectedValue,
+        currentProjectCode,
+        minCount: 10,
+        extraCodes: customProjectCodes,
+        lang: currentLang
+      });
+    } else {
+      options = [{
+        value: 'AUTO',
+        label: currentLang === 'ar' ? `تلقائي (التالي: ${effectiveAuto})` : `Auto (Next: ${effectiveAuto})`,
+        disabled: false,
+        selected: !selectedValue || selectedValue === 'AUTO'
+      }];
+      for (let i = 1; i <= 10; i++) {
+        const c = `FRDY-${String(i).padStart(2, '0')}`;
+        const inUse = existingCodes.includes(c) && c !== String(currentProjectCode).toUpperCase();
+        options.push({
+          value: c,
+          label: inUse ? `${c} (In Use)` : c,
+          disabled: inUse,
+          selected: !inUse && String(selectedValue || '').toUpperCase() === c
+        });
+      }
+    }
+
+    select.innerHTML = '';
+    options.forEach(optCfg => {
+      const opt = document.createElement('option');
+      opt.value = optCfg.value;
+      opt.textContent = optCfg.label;
+      opt.disabled = !!optCfg.disabled;
+      if (optCfg.selected) {
+        opt.selected = true;
+      }
+      select.appendChild(opt);
+    });
+
+    const selectedOpt = options.find(o => o.selected);
+    if (selectedOpt) {
+      select.value = selectedOpt.value;
+    }
+  }
+
+  function handleAddCustomProjectCode() {
+    if (!el.newCodeInput) return;
+    showFieldError('errProjectCode', '');
+
+    const raw = el.newCodeInput.value.trim();
+    if (!raw) return;
+
+    const helper = window.ProjectCodeSelect;
+    const normalized = helper && typeof helper.normalizeCustomProjectCode === 'function'
+      ? helper.normalizeCustomProjectCode(raw)
+      : raw.toUpperCase();
+
+    const isValidFormat = helper && typeof helper.isValidProjectCodeFormat === 'function'
+      ? helper.isValidProjectCodeFormat(normalized)
+      : /^[A-Z0-9][A-Z0-9\-_]{1,49}$/.test(normalized);
+
+    if (!normalized || normalized === 'AUTO' || !isValidFormat) {
+      showFieldError(
+        'errProjectCode',
+        currentLang === 'ar'
+          ? 'صيغة الكود غير صالحة (مثال: 15 أو FRDY-15)'
+          : 'Invalid code format. Enter a number like 15 or a code like FRDY-15.'
+      );
+      return;
+    }
+
+    const currentNorm = String(activeEditingProjectCode || '').trim().toUpperCase();
+    const existingCodes = getAllExistingProjectCodes();
+    const takenByOther = existingCodes.includes(normalized) && normalized !== currentNorm;
+    if (takenByOther) {
+      showFieldError(
+        'errProjectCode',
+        currentLang === 'ar'
+          ? `كود المشروع '${normalized}' مستخدم بالفعل في مشروع آخر`
+          : `Project code '${normalized}' is already in use by another project.`
+      );
+      return;
+    }
+
+    if (!customProjectCodes.includes(normalized)) {
+      customProjectCodes.push(normalized);
+    }
+
+    populateProjectCodeDropdown(normalized, activeEditingProjectCode);
+    el.newCodeInput.value = '';
+    if (el.inlineAddCodeBox) el.inlineAddCodeBox.style.display = 'none';
+    showToast(`${i18n[currentLang].toastCodeAdded}: ${normalized}`, 'success');
+  }
+
   /**
    * Initialize Application
    */
   function init() {
-    ensureProjectCodeInput();
+    ensureProjectCodeSelect();
     initLanguage();
     initUsersAndAuth();
     initDepartments();
@@ -756,6 +914,7 @@
       const projRes = await TrackerAPI.getProjects();
       if (projRes.ok && projRes.success && projRes.data && Array.isArray(projRes.data.projects)) {
         projects = projRes.data.projects.map(mapDbProjectToModel);
+        liveUsedProjectCodes = projects.map(p => p.code).filter(Boolean);
         if (projRes.data.nextProjectCode) {
           nextAutoProjectCode = projRes.data.nextProjectCode;
         }
@@ -859,6 +1018,15 @@
     applyTranslations();
     updateHeaderDate();
     updateDepartmentsDropdown();
+    if (el.projectModal && el.projectModal.classList.contains('show') && el.projectCode) {
+      const currentSelectedCode = el.projectCode.value || 'AUTO';
+      populateProjectCodeDropdown(currentSelectedCode, activeEditingProjectCode);
+      if (el.projectCodeHint) {
+        el.projectCodeHint.textContent = el.editProjectId.value
+          ? i18n[lang].hintProjectCodeEdit
+          : i18n[lang].hintProjectCodeSelect;
+      }
+    }
 
     if (reRender) {
       render();
@@ -883,6 +1051,7 @@
     if (el.latestUpdates) el.latestUpdates.placeholder = t.phUpdates;
     if (el.inlineUpdateText) el.inlineUpdateText.placeholder = t.phInlineUpdate;
     if (el.newDeptInput) el.newDeptInput.placeholder = currentLang === 'ar' ? 'اكتب اسم القسم الجديد...' : 'Type new department name...';
+    if (el.newCodeInput) el.newCodeInput.placeholder = t.phCustomCode;
 
     updateUserUI();
   }
@@ -1243,6 +1412,36 @@
     if (el.btnEditFromView) {
       el.btnEditFromView.addEventListener('click', () => {
         if (currentViewedUser) openEditUserModal(currentViewedUser);
+      });
+    }
+
+    // Custom Project Code Quick Add Events
+    if (el.btnToggleAddCode) {
+      el.btnToggleAddCode.addEventListener('click', () => {
+        if (!el.inlineAddCodeBox) return;
+        const isHidden = el.inlineAddCodeBox.style.display === 'none';
+        el.inlineAddCodeBox.style.display = isHidden ? 'flex' : 'none';
+        if (isHidden && el.newCodeInput) {
+          el.newCodeInput.value = '';
+          el.newCodeInput.focus();
+        }
+      });
+    }
+    if (el.btnCancelAddCode) {
+      el.btnCancelAddCode.addEventListener('click', () => {
+        if (el.inlineAddCodeBox) el.inlineAddCodeBox.style.display = 'none';
+        showFieldError('errProjectCode', '');
+      });
+    }
+    if (el.btnConfirmAddCode) {
+      el.btnConfirmAddCode.addEventListener('click', handleAddCustomProjectCode);
+    }
+    if (el.newCodeInput) {
+      el.newCodeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleAddCustomProjectCode();
+        }
       });
     }
 
@@ -2290,24 +2489,23 @@
   }
 
   /**
-   * Generate Next Project Code in sequential FRDY format, matching existing zero-padding (e.g. FRDY-0001 or FRDY-01)
+   * Generate Next Project Code in sequential FRDY format (FRDY-01..FRDY-10, FRDY-11, FRDY-12...)
    */
   function generateNextCode() {
-    let maxNum = 0;
-    let padWidth = 2;
-    const existingCodes = new Set();
+    const existingCodes = getAllExistingProjectCodes();
+    if (window.ProjectCodeSelect && typeof window.ProjectCodeSelect.computeNextFrdyCode === 'function') {
+      return window.ProjectCodeSelect.computeNextFrdyCode(existingCodes);
+    }
 
-    projects.forEach(p => {
-      if (!p.code) return;
-      const normalized = String(p.code).trim().toUpperCase();
-      existingCodes.add(normalized);
+    let maxNum = 0;
+    const existingSet = new Set();
+
+    existingCodes.forEach(code => {
+      const normalized = String(code).trim().toUpperCase();
+      existingSet.add(normalized);
       const match = normalized.match(/^FRDY[\s\-_]?(\d+)$/);
       if (match) {
-        const digits = match[1];
-        if (digits.length > padWidth) {
-          padWidth = Math.min(digits.length, 6);
-        }
-        const num = parseInt(digits, 10);
+        const num = parseInt(match[1], 10);
         if (!isNaN(num) && num > maxNum) {
           maxNum = num;
         }
@@ -2315,10 +2513,10 @@
     });
 
     let nextNum = maxNum + 1;
-    let candidate = `FRDY-${String(nextNum).padStart(padWidth, '0')}`;
-    while (existingCodes.has(candidate)) {
+    let candidate = `FRDY-${String(nextNum).padStart(2, '0')}`;
+    while (existingSet.has(candidate)) {
       nextNum++;
-      candidate = `FRDY-${String(nextNum).padStart(padWidth, '0')}`;
+      candidate = `FRDY-${String(nextNum).padStart(2, '0')}`;
     }
     return candidate;
   }
@@ -2327,27 +2525,35 @@
    * Open Add Project Modal
    */
   function openAddModal() {
-    ensureProjectCodeInput();
+    ensureProjectCodeSelect();
     clearErrors();
     const t = i18n[currentLang];
     el.editProjectId.value = '';
+    activeEditingProjectCode = '';
+    customProjectCodes = [];
     el.modalTitle.textContent = t.modalAddTitle;
-    if (el.projectCode) {
-      el.projectCode.readOnly = true;
-      el.projectCode.value = nextAutoProjectCode || generateNextCode();
-    }
+
+    if (el.inlineAddCodeBox) el.inlineAddCodeBox.style.display = 'none';
+    populateProjectCodeDropdown('AUTO', '');
+
     if (el.projectCodeHint) {
-      el.projectCodeHint.textContent = t.hintProjectCodeAuto;
+      el.projectCodeHint.textContent = t.hintProjectCodeSelect;
     }
     el.projectName.value = '';
 
-    // Refresh live next database ID preview when online
+    // Refresh live next sequential code & used codes from MySQL when online
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer && typeof TrackerAPI.getNextProjectCode === 'function') {
       TrackerAPI.getNextProjectCode().then(res => {
-        if (res && res.success && res.data && res.data.next_project_code) {
-          nextAutoProjectCode = res.data.next_project_code;
+        if (res && res.success && res.data) {
+          if (res.data.next_project_code) {
+            nextAutoProjectCode = res.data.next_project_code;
+          }
+          if (Array.isArray(res.data.used_codes)) {
+            liveUsedProjectCodes = res.data.used_codes;
+          }
           if (!el.editProjectId.value && el.projectModal.classList.contains('show')) {
-            el.projectCode.value = nextAutoProjectCode;
+            const keepSelected = el.projectCode ? el.projectCode.value : 'AUTO';
+            populateProjectCodeDropdown(keepSelected || 'AUTO', '');
           }
         }
       }).catch(() => {});
@@ -2384,19 +2590,40 @@
       return;
     }
 
-    ensureProjectCodeInput();
+    ensureProjectCodeSelect();
     clearErrors();
     const t = i18n[currentLang];
     const resolvedCode = project.code || (project.dbId ? `FRDY-${String(project.dbId).padStart(2, '0')}` : '');
     el.editProjectId.value = project.id;
+    activeEditingProjectCode = resolvedCode;
+    customProjectCodes = [];
     el.modalTitle.textContent = `${t.modalEditPrefix}: ${resolvedCode}`;
-    if (el.projectCode) {
-      el.projectCode.readOnly = true;
-      el.projectCode.value = resolvedCode;
-    }
+
+    if (el.inlineAddCodeBox) el.inlineAddCodeBox.style.display = 'none';
+    populateProjectCodeDropdown(resolvedCode || 'AUTO', resolvedCode);
+
     if (el.projectCodeHint) {
-      el.projectCodeHint.textContent = t.hintProjectCodeLocked;
+      el.projectCodeHint.textContent = t.hintProjectCodeEdit;
     }
+
+    // Refresh live used codes & next sequential code when online
+    if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer && typeof TrackerAPI.getNextProjectCode === 'function') {
+      TrackerAPI.getNextProjectCode().then(res => {
+        if (res && res.success && res.data) {
+          if (res.data.next_project_code) {
+            nextAutoProjectCode = res.data.next_project_code;
+          }
+          if (Array.isArray(res.data.used_codes)) {
+            liveUsedProjectCodes = res.data.used_codes;
+          }
+          if (el.editProjectId.value === project.id && el.projectModal.classList.contains('show')) {
+            const keepSelected = el.projectCode ? el.projectCode.value : resolvedCode;
+            populateProjectCodeDropdown(keepSelected || resolvedCode, resolvedCode);
+          }
+        }
+      }).catch(() => {});
+    }
+
     el.projectName.value = getProjectField(project, 'name');
 
     // Update departments dropdown with existing project department
@@ -2421,6 +2648,8 @@
 
   function closeProjectModal() {
     el.projectModal.classList.remove('show');
+    if (el.inlineAddCodeBox) el.inlineAddCodeBox.style.display = 'none';
+    activeEditingProjectCode = '';
     clearErrors();
   }
 
@@ -2429,10 +2658,14 @@
    */
   async function handleProjectFormSubmit(e) {
     e.preventDefault();
-    ensureProjectCodeInput();
+    ensureProjectCodeSelect();
     clearErrors();
     const t = i18n[currentLang];
 
+    const editId = el.editProjectId.value;
+    const existing = editId ? projects.find(p => p.id === editId) : null;
+
+    const selectedCode = (el.projectCode ? el.projectCode.value : 'AUTO').trim().toUpperCase() || 'AUTO';
     const name = el.projectName.value.trim();
     const department = el.clientDepartmentSelect.value.trim();
     const manager = el.projectManager.value.trim();
@@ -2442,6 +2675,34 @@
     const updates = el.latestUpdates.value.trim();
 
     let hasError = false;
+
+    if (selectedCode !== 'AUTO') {
+      const existingCodeNorm = existing && existing.code ? String(existing.code).trim().toUpperCase() : '';
+      const isCodeChanged = !existing || selectedCode !== existingCodeNorm;
+      if (isCodeChanged && !/^[A-Z0-9][A-Z0-9\-_]{1,49}$/.test(selectedCode)) {
+        showFieldError(
+          'errProjectCode',
+          currentLang === 'ar'
+            ? 'صيغة كود المشروع غير صالحة (مثال: FRDY-01)'
+            : 'Invalid project code format. Use letters, numbers, and hyphens (e.g. FRDY-01).'
+        );
+        hasError = true;
+      } else if (isCodeChanged) {
+        const duplicate = projects.find(p => {
+          const sameRecord = existing && ((existing.dbId && p.dbId === existing.dbId) || p.id === existing.id);
+          return !sameRecord && String(p.code || '').trim().toUpperCase() === selectedCode;
+        });
+        if (duplicate) {
+          showFieldError(
+            'errProjectCode',
+            currentLang === 'ar'
+              ? `كود المشروع '${selectedCode}' مستخدم بالفعل`
+              : `Project code '${selectedCode}' is already in use.`
+          );
+          hasError = true;
+        }
+      }
+    }
 
     if (!name) {
       showFieldError('errProjectName', currentLang === 'ar' ? 'اسم المشروع مطلوب' : 'Project name is required');
@@ -2466,14 +2727,13 @@
 
     if (hasError) return;
 
-    const editId = el.editProjectId.value;
-    const existing = editId ? projects.find(p => p.id === editId) : null;
-    const fallbackCode = existing
-      ? (existing.code || (el.projectCode ? el.projectCode.value.trim() : '') || generateNextCode())
-      : ((el.projectCode ? el.projectCode.value.trim() : '') || nextAutoProjectCode || generateNextCode());
+    const fallbackCode = selectedCode === 'AUTO'
+      ? (nextAutoProjectCode || generateNextCode())
+      : selectedCode;
     // Persist directly to PHP / MySQL backend first when online
     if (typeof TrackerAPI !== 'undefined' && TrackerAPI.isHttpServer) {
       const apiData = {
+        project_code: selectedCode,
         project_name: name,
         client_department: department,
         project_manager: manager,
@@ -2494,10 +2754,8 @@
         if (editId) {
           apiData.id = existing && existing.dbId ? existing.dbId : 0;
           apiData.original_code = existing ? existing.code : editId;
-          apiData.project_code = existing ? existing.code : fallbackCode;
           res = await TrackerAPI.updateProject(apiData);
         } else {
-          // Project code is automatically generated from the database ID on creation
           res = await TrackerAPI.createProject(apiData);
         }
 
@@ -2509,6 +2767,9 @@
           return;
         } else if (res && !res.networkError) {
           const msg = res.message || 'Failed to save project to database';
+          if (res.status === 409 || /project code/i.test(msg)) {
+            showFieldError('errProjectCode', msg);
+          }
           showToast(msg, 'error');
           return;
         }
@@ -2526,11 +2787,11 @@
     if (editId) {
       const idx = projects.findIndex(p => p.id === editId);
       if (idx !== -1) {
-        const lockedCode = projects[idx].code || fallbackCode;
+        const finalCode = selectedCode === 'AUTO' ? generateNextCode() : selectedCode;
         const updatePayload = {
           ...projects[idx],
-          id: lockedCode,
-          code: lockedCode,
+          id: finalCode,
+          code: finalCode,
           name_en: name,
           name_ar: name,
           department,
@@ -2547,13 +2808,13 @@
         };
 
         projects[idx] = updatePayload;
-        showToast(`${t.toastProjectUpdated} (${lockedCode})`, 'success');
+        showToast(`${t.toastProjectUpdated} (${finalCode})`, 'success');
       }
     } else {
-      const autoCode = generateNextCode();
+      const finalCode = selectedCode === 'AUTO' ? generateNextCode() : selectedCode;
       const newProject = {
-        id: autoCode,
-        code: autoCode,
+        id: finalCode,
+        code: finalCode,
         name_en: name,
         name_ar: name,
         department,
@@ -2569,7 +2830,7 @@
         lastModified: new Date().toISOString()
       };
       projects.unshift(newProject);
-      showToast(`${t.toastProjectAdded} (${autoCode})`, 'success');
+      showToast(`${t.toastProjectAdded} (${finalCode})`, 'success');
     }
 
     saveProjects();

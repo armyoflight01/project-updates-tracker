@@ -1406,6 +1406,16 @@ html[dir="rtl"] .status-pill.rejected::before {
   box-shadow: none;
 }
 
+.project-code-select {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--brand-navy);
+}
+
+.project-code-select option:disabled {
+  color: #94a3b8;
+}
+
 .field-hint {
   font-size: 0.72rem;
   color: var(--text-muted);

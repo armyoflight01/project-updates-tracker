@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=20261215-2">
+  <link rel="stylesheet" href="css/style.css?v=20261215-3">
 </head>
 <body>
 
@@ -436,11 +436,25 @@
           <div class="form-row form-grid-2">
             <div class="form-group">
               <div class="code-label-row">
-                <label for="projectCode"><span data-i18n="lblProjectCode">PROJECT CODE</span></label>
-                <span class="auto-id-badge" id="projectCodeBadge" data-i18n="badgeAutoId">Auto Database ID</span>
+                <label for="projectCode"><span data-i18n="lblProjectCode">PROJECT CODE</span> <span class="required">*</span></label>
+                <button type="button" class="btn-text-action btn-add-dept-pill" id="btnToggleAddCode" title="Add a custom or higher project code">
+                  <span class="plus-icon">+</span> <span data-i18n="btnAddCode">Custom Code</span>
+                </button>
               </div>
-              <input type="text" id="projectCode" class="form-control form-control-readonly" placeholder="Auto-generated on save" readonly tabindex="-1">
-              <small class="field-hint" id="projectCodeHint" data-i18n="hintProjectCodeAuto">Assigned automatically from the database when created.</small>
+              <div class="select-wrapper">
+                <select id="projectCode" class="form-control project-code-select" required>
+                  <!-- Populated dynamically via JS: Auto (Next: FRDY-XX) & FRDY-01..FRDY-10+ -->
+                </select>
+              </div>
+              <!-- Quick-Add Custom / Higher Project Code Box -->
+              <div class="inline-add-dept-box" id="inlineAddCodeBox" style="display: none;">
+                <input type="text" id="newCodeInput" class="form-control" placeholder="e.g., 15 or FRDY-15" maxlength="50" autocomplete="off">
+                <div class="add-dept-actions">
+                  <button type="button" class="btn btn-sm btn-save" id="btnConfirmAddCode" data-i18n="btnSaveDept">Add</button>
+                  <button type="button" class="btn btn-sm btn-cancel" id="btnCancelAddCode" data-i18n="btnCancel">Cancel</button>
+                </div>
+              </div>
+              <small class="field-hint" id="projectCodeHint" data-i18n="hintProjectCodeSelect">Choose Auto for next sequential code (FRDY-11, FRDY-12...) or select FRDY-01 to FRDY-10+.</small>
               <small class="field-error" id="errProjectCode"></small>
             </div>
             <div class="form-group">
@@ -878,7 +892,8 @@
     <p class="print-meta-line"><span data-i18n="printGen">Generated on</span> <span id="printDateStamp"></span> &bull; <span data-i18n="printPortal">Executive Management Portal</span></p>
   </div>
 
-  <script src="js/api.js?v=20261215-2"></script>
-  <script src="js/app.js?v=20261215-2"></script>
+  <script src="js/api.js?v=20261215-3"></script>
+  <script src="js/projectCodeSelect.js?v=20261215-3"></script>
+  <script src="js/app.js?v=20261215-3"></script>
 </body>
 </html>
